@@ -180,7 +180,12 @@ impl FtpProvider {
         })?;
         let port = (p1 << 8) + p2;
 
-        let data_addr = format!("{}:{}", ip, port);
+        let data_host = if ip.starts_with("127.") || ip == "0.0.0.0" || ip != self.creds.host {
+            &self.creds.host
+        } else {
+            &ip
+        };
+        let data_addr = format!("{}:{}", data_host, port);
         let stream = timeout(DATA_TIMEOUT, TcpStream::connect(&data_addr))
             .await
             .map_err(|_| {
@@ -308,10 +313,10 @@ impl StorageBackend for FtpProvider {
                     let size: u64 = parts[4].parse().unwrap_or(0);
                     let name = parts[8..].join(" ");
                     if name != "." && name != ".." {
-                        let item_path = if resolved.is_empty() {
+                        let item_path = if remote_path.is_empty() {
                             name
                         } else {
-                            format!("{}/{}", resolved, name)
+                            format!("{}/{}", remote_path.trim_end_matches('/'), name)
                         };
                         items.push(StorageItem {
                             path: PathBuf::from(item_path),
@@ -334,6 +339,26 @@ impl StorageBackend for FtpProvider {
     async fn upload(&self, local_path: &Path, remote_path: &str) -> Result<(), StorageError> {
         let resolved = self.resolve_remote_path(remote_path)?;
         let (mut reader, mut writer) = self.connect_control().await?;
+
+        // Ensure parent directories exist on the FTP server
+        if let Some(parent) = std::path::Path::new(&resolved).parent() {
+            let parent_str = parent.to_string_lossy().replace('\\', "/");
+            if !parent_str.is_empty() && parent_str != "." {
+                let mut current = String::new();
+                for seg in parent_str.split('/') {
+                    if seg.is_empty() {
+                        continue;
+                    }
+                    if !current.is_empty() {
+                        current.push('/');
+                    }
+                    current.push_str(seg);
+                    let _ = Self::send_ftp_cmd(&mut writer, &format!("MKD {}\r\n", current)).await;
+                    let _ = Self::read_ftp_line(&mut reader).await;
+                }
+            }
+        }
+
         let mut data_stream = self.enter_passive_mode(&mut reader, &mut writer).await?;
 
         Self::send_ftp_cmd(&mut writer, &format!("STOR {}\r\n", resolved)).await?;

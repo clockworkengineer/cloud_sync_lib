@@ -36,10 +36,13 @@ pub async fn status(
         let name = b.backend.name().to_string();
         if let Some(err) = lock.connection_errors.get(&name) {
             if err.contains("Simulated") || err.contains("Fallback") {
-                simulated_backends.push(name);
+                simulated_backends.push(name.clone());
             } else {
-                failed_backends.push(name);
+                failed_backends.push(name.clone());
             }
+        }
+        if b.backend.is_simulated() && !simulated_backends.contains(&name) {
+            simulated_backends.push(name);
         }
     }
 

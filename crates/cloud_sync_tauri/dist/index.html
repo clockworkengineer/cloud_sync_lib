@@ -1533,7 +1533,8 @@
                             with valid authentication tokens.</div>
                         <div><strong style="color: #fde68a;">● Simulated:</strong> Credentials absent, placeholder, or
                             on hold. Changes mirror safely into local folder
-                            <code>./cloud_simulation/&lt;provider&gt;</code> without network errors.</div>
+                            <code>./cloud_simulation/&lt;provider&gt;</code> without network errors.
+                        </div>
                         <div><strong style="color: #fca5a5;">● Attention / Failed:</strong> Token expired or rejected by
                             provider. Re-generate token using the Python scripts in <code>scripts/</code> or verify
                             provider portal.</div>
@@ -1770,7 +1771,8 @@
                                     Android DCIM</button>
                             </div>
                             <div class="form-help">Standard Android camera photos are stored in
-                                <code>/storage/emulated/0/DCIM/Camera</code>.</div>
+                                <code>/storage/emulated/0/DCIM/Camera</code>.
+                            </div>
                         </div>
 
                         <div class="form-group" style="margin-bottom: 1rem;">
@@ -1986,7 +1988,8 @@
                     </div>
                     <div id="tools-transfer-results" style="font-size: 0.88rem; color: var(--text-secondary);">
                         <p>Migrate or replicate files directly between any two active cloud backends (Rclone
-                            <code>copy</code> / <code>sync</code> equivalent).</p>
+                            <code>copy</code> / <code>sync</code> equivalent).
+                        </p>
                     </div>
                 </div>
             </div>
@@ -2148,327 +2151,363 @@
                 const backendsList = document.getElementById('backends-list');
                 backendsList.innerHTML = '';
 
-                const allProviders = [
-                    'Google Drive', 'Dropbox', 'OneDrive', 'WebDAV', 'S3', 'SFTP', 'Nextcloud',
-                    'Box', 'MEGA', 'Azure Blob', 'Google Cloud Storage', 'Backblaze B2', 'pCloud', 'IPFS'
-                    'Box', 'MEGA', 'Azure Blob', 'Google Cloud Storage', 'Backblaze B2', 'pCloud', 'IPFS',
-                    'FTP', 'FTPS', 'HTTP', 'SMB'
-                ];
-                const displayProviders = Array.from(new Set([...allProviders, ...(data.active_backends || [])]));
+                function cleanBackendName(name) {
+                    if (!name) return '';
+                    const m = String(name).match(/^Encrypted\((.*)\)$/);
+                    return m ? m[1] : String(name);
+                }
+
+                function normalizeProviderName(name) {
+                    const clean = cleanBackendName(name).trim();
+                    const lower = clean.toLowerCase();
+                    const map = {
+                        'gcs': 'Google Cloud Storage',
+                        'google cloud storage': 'Google Cloud Storage',
+                        'b2': 'Backblaze B2',
+                        'backblaze b2': 'Backblaze B2',
+                        'google_drive': 'Google Drive',
+                        'googledrive': 'Google Drive',
+                        'google drive': 'Google Drive',
+                        'dropbox': 'Dropbox',
+                        'onedrive': 'OneDrive',
+                        'webdav': 'WebDAV',
+                        's3': 'S3',
+                        'sftp': 'SFTP',
+                        'ftp': 'FTP',
+                        'ftps': 'FTPS',
+                        'nextcloud': 'Nextcloud',
+                        'box': 'Box',
+                        'mega': 'MEGA',
+                        'azure blob': 'Azure Blob',
+                        'azure_blob': 'Azure Blob',
+                        'pcloud': 'pCloud',
+                        'ipfs': 'IPFS',
+                        'http': 'HTTP',
+                        'smb': 'SMB'
+                    };
+                    return map[lower] || clean;
+                }
+
+                const activeList = data.active_backends || [];
+                const rendered = new Set();
                 let simulatedCount = 0;
                 let simulatedNames = [];
 
-                allProviders.forEach(prov => {
-                    const isActive = data.active_backends && data.active_backends.includes(prov);
-                    displayProviders.forEach(prov => {
-                        const isActive = data.active_backends && data.active_backends.some(b => b.toLowerCase() === prov.toLowerCase());
-                        if (!isActive) return;
+                activeList.forEach(rawProv => {
+                    const displayName = normalizeProviderName(rawProv);
+                    const cleanKey = displayName.toLowerCase();
+                    if (rendered.has(cleanKey)) return;
+                    rendered.add(cleanKey);
 
-                        const isFailed = data.failed_backends && data.failed_backends.includes(prov);
-                        const isSimulated = !isFailed && data.simulated_backends && data.simulated_backends.includes(prov);
+                    const isFailed = data.failed_backends && data.failed_backends.some(b => normalizeProviderName(b).toLowerCase() === cleanKey);
+                    const isSimulated = !isFailed && data.simulated_backends && data.simulated_backends.some(b => normalizeProviderName(b).toLowerCase() === cleanKey);
 
-                        if (isSimulated) {
-                            simulatedCount++;
-                            simulatedNames.push(prov);
+                    if (isSimulated) {
+                        simulatedCount++;
+                        simulatedNames.push(displayName);
+                    }
+
+                    if (isFailed) {
+                        if (!loggedFailedBackends.has(displayName)) {
+                            addLogEntry('error', `Connection error: ${displayName} backend has invalid or placeholder credentials (refresh token needs updating).`);
+                            loggedFailedBackends.add(displayName);
                         }
+                    } else {
+                        loggedFailedBackends.delete(displayName);
+                    }
 
-                        if (isFailed && isActive) {
-                            if (!loggedFailedBackends.has(prov)) {
-                                addLogEntry('error', `Connection error: ${prov} backend has invalid or placeholder credentials (refresh token needs updating).`);
-                                loggedFailedBackends.add(prov);
-                            }
-                        } else {
-                            loggedFailedBackends.delete(prov);
-                        }
+                    const isSyncingThis = activeSyncingBackend && normalizeProviderName(activeSyncingBackend).toLowerCase() === cleanKey;
+                    const pill = document.createElement('div');
+                    let statusClass = 'active';
+                    let badgeLabel = 'Live Cloud';
+                    let titleText = `${displayName}: Connected to live storage`;
 
-                        const isSyncingThis = activeSyncingBackend === prov;
-                        const pill = document.createElement('div');
-                        let statusClass = 'active';
-                        let badgeLabel = 'Live Cloud';
-                        let titleText = `${prov}: Connected to live cloud storage`;
+                    if (isFailed) {
+                        statusClass = 'failed';
+                        badgeLabel = 'Failed';
+                        titleText = `${displayName}: Connection failed`;
+                    } else if (isSimulated) {
+                        statusClass = 'simulated';
+                        badgeLabel = 'Simulated';
+                        titleText = `${displayName}: Operating in local directory simulation (credentials unverified or fallback triggered)`;
+                    }
 
-                        if (isFailed) {
-                            statusClass = 'failed';
-                            badgeLabel = 'Failed';
-                            titleText = `${prov}: Connection failed`;
-                        } else if (isSimulated) {
-                            statusClass = 'simulated';
-                            badgeLabel = 'Simulated';
-                            titleText = `${prov}: Operating in local directory simulation (credentials unverified or fallback triggered)`;
-                        }
-
-                        pill.className = `backend-pill ${statusClass} ${isSyncingThis ? 'syncing-now' : ''}`;
-                        pill.title = titleText;
-                        pill.innerHTML = `
+                    pill.className = `backend-pill ${statusClass} ${isSyncingThis ? 'syncing-now' : ''}`;
+                    pill.title = titleText;
+                    pill.innerHTML = `
                         <span class="backend-indicator"></span>
-                        <span style="font-weight: 500;">${prov}</span>
+                        <span style="font-weight: 500;">${displayName}</span>
                         <span class="backend-badge">${badgeLabel}</span>
                     `;
-                        backendsList.appendChild(pill);
-                    });
+                    backendsList.appendChild(pill);
+                });
 
-                    const simNotice = document.getElementById('simulated-notice');
-                    const simNoticeText = document.getElementById('simulated-notice-text');
-                    if (simNotice && simNoticeText) {
-                        if (simulatedCount > 0) {
-                            simNotice.style.display = 'block';
-                            simNoticeText.innerHTML = `<strong>${simulatedNames.join(', ')}</strong> ${simulatedCount === 1 ? 'is' : 'are'} currently operating in <strong>Local Simulation Fallback</strong> mode under <code>./cloud_simulation/</code>. Real cloud storage is active for all other connected providers.`;
-                        } else {
-                            simNotice.style.display = 'none';
-                        }
+                if (backendsList.children.length === 0) {
+                    backendsList.innerHTML = '<div style="color: var(--text-secondary); font-style: italic; padding: 0.25rem 0;">No storage backends currently active. Enable providers in Settings.</div>';
+                }
+
+                const simNotice = document.getElementById('simulated-notice');
+                const simNoticeText = document.getElementById('simulated-notice-text');
+                if (simNotice && simNoticeText) {
+                    if (simulatedCount > 0) {
+                        simNotice.style.display = 'block';
+                        simNoticeText.innerHTML = `<strong>${simulatedNames.join(', ')}</strong> ${simulatedCount === 1 ? 'is' : 'are'} currently operating in <strong>Local Simulation Fallback</strong> mode under <code>./cloud_simulation/</code>. Real cloud storage is active for all other connected providers.`;
+                    } else {
+                        simNotice.style.display = 'none';
                     }
-                } else {
-                    if(isStartingDaemon) return;
-                    // Daemon is offline/stopped
-                    runStateText.textContent = 'Stopped / Offline';
-                    statusText.textContent = 'Offline';
-                    pulse.className = 'status-dot disconnected';
+                }
+            } else {
+                if (isStartingDaemon) return;
+                // Daemon is offline/stopped
+                runStateText.textContent = 'Stopped / Offline';
+                statusText.textContent = 'Offline';
+                pulse.className = 'status-dot disconnected';
 
-                    btnPause.style.display = 'none';
-                    btnSync.style.display = 'none';
-                    btnReload.style.display = 'none';
-                    btnStop.style.display = 'none';
+                btnPause.style.display = 'none';
+                btnSync.style.display = 'none';
+                btnReload.style.display = 'none';
+                btnStop.style.display = 'none';
 
-                    btnStart.style.display = 'inline-flex';
-                    btnStart.removeAttribute('disabled');
-                    btnStart.innerHTML = '▶ Start Daemon';
+                btnStart.style.display = 'inline-flex';
+                btnStart.removeAttribute('disabled');
+                btnStart.innerHTML = '▶ Start Daemon';
 
-                    const errorMsg = 'The cloud sync daemon is offline. Click "Start Daemon" to launch it.';
-                    banner.classList.add('visible');
-                    banner.querySelector('span').textContent = errorMsg;
+                const errorMsg = 'The cloud sync daemon is offline. Click "Start Daemon" to launch it.';
+                banner.classList.add('visible');
+                banner.querySelector('span').textContent = errorMsg;
 
-                    if(wasDaemonRunning) {
-                        addLogEntry('error', 'Connection error: Cloud sync daemon is offline.');
-                        wasDaemonRunning = false;
-                    }
+                if (wasDaemonRunning) {
+                    addLogEntry('error', 'Connection error: Cloud sync daemon is offline.');
+                    wasDaemonRunning = false;
+                }
 
                 document.getElementById('watched-dir').textContent = '-';
-                    document.getElementById('config-file').textContent = '-';
-                    document.getElementById('web-ui-address').textContent = '-';
-                    document.getElementById('log-file').textContent = data.log_file || 'daemon.log';
+                document.getElementById('config-file').textContent = '-';
+                document.getElementById('web-ui-address').textContent = '-';
+                document.getElementById('log-file').textContent = data.log_file || 'daemon.log';
 
-                    const backendsList = document.getElementById('backends-list');
-                    backendsList.innerHTML = '<div style="color: var(--text-secondary); font-style: italic;">Daemon offline</div>';
-                }
+                const backendsList = document.getElementById('backends-list');
+                backendsList.innerHTML = '<div style="color: var(--text-secondary); font-style: italic;">Daemon offline</div>';
+            }
         }
 
-            function renderLogs() {
-                const consoleEl = document.getElementById('log-console');
+        function renderLogs() {
+            const consoleEl = document.getElementById('log-console');
 
-                const filtered = localLogs.filter(log => {
-                    if (currentFilter === 'all') return true;
-                    return log.toLowerCase().includes(`[${currentFilter}]`);
-                });
+            const filtered = localLogs.filter(log => {
+                if (currentFilter === 'all') return true;
+                return log.toLowerCase().includes(`[${currentFilter}]`);
+            });
 
-                if (filtered.length === 0) {
-                    consoleEl.innerHTML = '<div class="console-empty">No matching log entries found.</div>';
-                    return;
-                }
-
-                consoleEl.innerHTML = '';
-                filtered.forEach(log => {
-                    const match = log.match(/^\[(.*?)\]\s+\[(.*?)\]\s+(.*)$/);
-
-                    const entry = document.createElement('div');
-                    entry.className = 'log-entry';
-
-                    if (match) {
-                        const [_, timestamp, level, msg] = match;
-                        const cleanTime = timestamp.split(' ')[1] || timestamp;
-
-                        const timeEl = document.createElement('span');
-                        timeEl.className = 'log-time';
-                        timeEl.textContent = cleanTime;
-
-                        const levelEl = document.createElement('span');
-                        levelEl.className = `log-level level-${level.toLowerCase()}`;
-                        levelEl.textContent = level;
-
-                        const msgEl = document.createElement('span');
-                        msgEl.className = 'log-msg';
-                        msgEl.textContent = msg;
-
-                        entry.appendChild(timeEl);
-                        entry.appendChild(levelEl);
-                        entry.appendChild(msgEl);
-                    } else {
-                        const msgEl = document.createElement('span');
-                        msgEl.className = 'log-msg';
-                        msgEl.textContent = log;
-                        entry.appendChild(msgEl);
-                    }
-
-                    consoleEl.appendChild(entry);
-                });
-
-                consoleEl.scrollTop = consoleEl.scrollHeight;
+            if (filtered.length === 0) {
+                consoleEl.innerHTML = '<div class="console-empty">No matching log entries found.</div>';
+                return;
             }
 
-            function setLogFilter(filter) {
-                currentFilter = filter;
-                ['all', 'info', 'error'].forEach(f => {
-                    document.getElementById(`log-filter-${f}`).className = `btn-mini ${f === filter ? 'active' : ''}`;
-                });
-                renderLogs();
-            }
+            consoleEl.innerHTML = '';
+            filtered.forEach(log => {
+                const match = log.match(/^\[(.*?)\]\s+\[(.*?)\]\s+(.*)$/);
 
-            function clearLogsUI() {
-                localLogs = [];
-                renderLogs();
-            }
+                const entry = document.createElement('div');
+                entry.className = 'log-entry';
 
-            async function togglePause() {
-                const cmd = isPaused ? 'resume' : 'pause';
-                const btn = document.getElementById('btn-pause');
-                const originalText = btn.innerHTML;
-                btn.innerHTML = '<span class="spinner"></span> Working...';
-                btn.disabled = true;
+                if (match) {
+                    const [_, timestamp, level, msg] = match;
+                    const cleanTime = timestamp.split(' ')[1] || timestamp;
 
-                addLogEntry('info', `Sending '${cmd}' command to daemon...`);
-                const res = await apiCall(`/${cmd}`, 'POST');
-                if (res && res.status) {
-                    addLogEntry('info', `Daemon responded: ${res.status}`);
-                    await pollStatus();
+                    const timeEl = document.createElement('span');
+                    timeEl.className = 'log-time';
+                    timeEl.textContent = cleanTime;
+
+                    const levelEl = document.createElement('span');
+                    levelEl.className = `log-level level-${level.toLowerCase()}`;
+                    levelEl.textContent = level;
+
+                    const msgEl = document.createElement('span');
+                    msgEl.className = 'log-msg';
+                    msgEl.textContent = msg;
+
+                    entry.appendChild(timeEl);
+                    entry.appendChild(levelEl);
+                    entry.appendChild(msgEl);
                 } else {
-                    addLogEntry('error', `Failed to send '${cmd}' command.`);
-                    btn.innerHTML = originalText;
-                    btn.disabled = false;
+                    const msgEl = document.createElement('span');
+                    msgEl.className = 'log-msg';
+                    msgEl.textContent = log;
+                    entry.appendChild(msgEl);
                 }
-            }
 
-            async function triggerSync() {
-                const btn = document.getElementById('btn-sync');
-                btn.innerHTML = '<span class="spinner"></span> Syncing...';
-                btn.disabled = true;
-                isSyncing = true;
-                document.getElementById('status-pulse').className = 'status-dot syncing';
-                document.getElementById('status-text').textContent = 'Syncing...';
+                consoleEl.appendChild(entry);
+            });
 
-                addLogEntry('info', "Requesting manual sync scan...");
-                const res = await apiCall('/sync', 'POST');
-                if (res && res.status) {
-                    addLogEntry('info', `Daemon response: ${res.status}`);
-                    await pollStatus();
-                } else {
-                    isSyncing = false;
-                    addLogEntry('error', "Failed to trigger sync scan.");
-                    btn.innerHTML = '🔄 Sync Now (Full Scan)';
-                    btn.disabled = false;
-                    await pollStatus();
-                }
-            }
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
 
-            async function reloadConfig() {
-                const btn = document.getElementById('btn-reload');
-                const originalText = btn.innerHTML;
-                btn.innerHTML = '<span class="spinner"></span> Reloading...';
-                btn.disabled = true;
+        function setLogFilter(filter) {
+            currentFilter = filter;
+            ['all', 'info', 'error'].forEach(f => {
+                document.getElementById(`log-filter-${f}`).className = `btn-mini ${f === filter ? 'active' : ''}`;
+            });
+            renderLogs();
+        }
 
-                addLogEntry('info', "Requesting daemon configuration reload...");
-                const res = await apiCall('/reload', 'POST');
-                if (res) {
-                    if (res.status) {
-                        addLogEntry('info', `Daemon response: ${res.status}`);
-                    } else if (res.error) {
-                        addLogEntry('error', `Daemon failed to reload: ${res.error}`);
-                    }
-                    await pollStatus();
-                } else {
-                    addLogEntry('error', "Failed to connect to proxy server for reload.");
-                }
+        function clearLogsUI() {
+            localLogs = [];
+            renderLogs();
+        }
+
+        async function togglePause() {
+            const cmd = isPaused ? 'resume' : 'pause';
+            const btn = document.getElementById('btn-pause');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<span class="spinner"></span> Working...';
+            btn.disabled = true;
+
+            addLogEntry('info', `Sending '${cmd}' command to daemon...`);
+            const res = await apiCall(`/${cmd}`, 'POST');
+            if (res && res.status) {
+                addLogEntry('info', `Daemon responded: ${res.status}`);
+                await pollStatus();
+            } else {
+                addLogEntry('error', `Failed to send '${cmd}' command.`);
                 btn.innerHTML = originalText;
                 btn.disabled = false;
             }
+        }
 
-            async function startDaemon() {
-                const btn = document.getElementById('btn-start');
-                btn.innerHTML = '<span class="spinner"></span> Starting...';
-                btn.disabled = true;
-                isStartingDaemon = true;
+        async function triggerSync() {
+            const btn = document.getElementById('btn-sync');
+            btn.innerHTML = '<span class="spinner"></span> Syncing...';
+            btn.disabled = true;
+            isSyncing = true;
+            document.getElementById('status-pulse').className = 'status-dot syncing';
+            document.getElementById('status-text').textContent = 'Syncing...';
 
-                addLogEntry('info', "Requesting daemon start...");
-                const res = await apiCall('/start', 'POST');
-                if (res && res.status) {
-                    addLogEntry('info', `Daemon start request succeeded: ${res.status}`);
-                    await pollStatus();
-                } else {
-                    addLogEntry('error', "Failed to start daemon.");
-                    btn.innerHTML = '▶ Start Daemon';
-                    btn.disabled = false;
-                    isStartingDaemon = false;
+            addLogEntry('info', "Requesting manual sync scan...");
+            const res = await apiCall('/sync', 'POST');
+            if (res && res.status) {
+                addLogEntry('info', `Daemon response: ${res.status}`);
+                await pollStatus();
+            } else {
+                isSyncing = false;
+                addLogEntry('error', "Failed to trigger sync scan.");
+                btn.innerHTML = '🔄 Sync Now (Full Scan)';
+                btn.disabled = false;
+                await pollStatus();
+            }
+        }
+
+        async function reloadConfig() {
+            const btn = document.getElementById('btn-reload');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<span class="spinner"></span> Reloading...';
+            btn.disabled = true;
+
+            addLogEntry('info', "Requesting daemon configuration reload...");
+            const res = await apiCall('/reload', 'POST');
+            if (res) {
+                if (res.status) {
+                    addLogEntry('info', `Daemon response: ${res.status}`);
+                } else if (res.error) {
+                    addLogEntry('error', `Daemon failed to reload: ${res.error}`);
                 }
+                await pollStatus();
+            } else {
+                addLogEntry('error', "Failed to connect to proxy server for reload.");
             }
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        }
 
-            async function stopDaemon() {
-                showConfirmModal(
-                    "Stop Background Service?",
-                    "Are you sure you want to shut down the background synchronization daemon?",
-                    "File monitoring and automatic cloud updates will halt until the daemon is restarted.",
-                    "Yes, Stop Service",
-                    async () => {
-                        const btn = document.getElementById('btn-stop');
-                        btn.innerHTML = '<span class="spinner"></span> Stopping...';
-                        btn.disabled = true;
+        async function startDaemon() {
+            const btn = document.getElementById('btn-start');
+            btn.innerHTML = '<span class="spinner"></span> Starting...';
+            btn.disabled = true;
+            isStartingDaemon = true;
 
-                        addLogEntry('info', "Sending stop command to daemon...");
-                        await apiCall('/stop', 'POST');
-                        setTimeout(async () => {
-                            addLogEntry('info', "Daemon shutdown initiated.");
-                            await pollStatus();
-                        }, 1500);
-                    }
-                );
+            addLogEntry('info', "Requesting daemon start...");
+            const res = await apiCall('/start', 'POST');
+            if (res && res.status) {
+                addLogEntry('info', `Daemon start request succeeded: ${res.status}`);
+                await pollStatus();
+            } else {
+                addLogEntry('error', "Failed to start daemon.");
+                btn.innerHTML = '▶ Start Daemon';
+                btn.disabled = false;
+                isStartingDaemon = false;
             }
+        }
 
-            async function pollConflicts() {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const conflicts = await window.__TAURI_INTERNALS__.invoke('conflicts');
-                        renderConflicts(conflicts);
-                        return;
-                    }
-                    const res = await fetch('/api/conflicts');
-                    if (!res.ok) return;
-                    const conflicts = await res.json();
+        async function stopDaemon() {
+            showConfirmModal(
+                "Stop Background Service?",
+                "Are you sure you want to shut down the background synchronization daemon?",
+                "File monitoring and automatic cloud updates will halt until the daemon is restarted.",
+                "Yes, Stop Service",
+                async () => {
+                    const btn = document.getElementById('btn-stop');
+                    btn.innerHTML = '<span class="spinner"></span> Stopping...';
+                    btn.disabled = true;
+
+                    addLogEntry('info', "Sending stop command to daemon...");
+                    await apiCall('/stop', 'POST');
+                    setTimeout(async () => {
+                        addLogEntry('info', "Daemon shutdown initiated.");
+                        await pollStatus();
+                    }, 1500);
+                }
+            );
+        }
+
+        async function pollConflicts() {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const conflicts = await window.__TAURI_INTERNALS__.invoke('conflicts');
                     renderConflicts(conflicts);
-                } catch (e) {
-                    console.error("Failed to poll conflicts:", e);
-                }
-            }
-
-            function renderConflicts(conflicts) {
-                const badge = document.getElementById('conflict-badge');
-                const emptyEl = document.getElementById('conflicts-empty');
-                const tableContainer = document.getElementById('conflicts-table-container');
-                const tbody = document.getElementById('conflicts-body');
-
-                if (!conflicts || conflicts.length === 0) {
-                    badge.style.display = 'none';
-                    emptyEl.style.display = 'flex';
-                    tableContainer.style.display = 'none';
-                    tbody.innerHTML = '';
                     return;
                 }
+                const res = await fetch('/api/conflicts');
+                if (!res.ok) return;
+                const conflicts = await res.json();
+                renderConflicts(conflicts);
+            } catch (e) {
+                console.error("Failed to poll conflicts:", e);
+            }
+        }
 
-                badge.style.display = 'inline-block';
-                badge.textContent = `${conflicts.length} Conflict${conflicts.length > 1 ? 's' : ''}`;
-                emptyEl.style.display = 'none';
-                tableContainer.style.display = 'block';
+        function renderConflicts(conflicts) {
+            const badge = document.getElementById('conflict-badge');
+            const emptyEl = document.getElementById('conflicts-empty');
+            const tableContainer = document.getElementById('conflicts-table-container');
+            const tbody = document.getElementById('conflicts-body');
+
+            if (!conflicts || conflicts.length === 0) {
+                badge.style.display = 'none';
+                emptyEl.style.display = 'flex';
+                tableContainer.style.display = 'none';
                 tbody.innerHTML = '';
+                return;
+            }
 
-                conflicts.forEach(c => {
-                    const tr = document.createElement('tr');
-                    tr.style.borderBottom = '1px solid var(--card-border)';
+            badge.style.display = 'inline-block';
+            badge.textContent = `${conflicts.length} Conflict${conflicts.length > 1 ? 's' : ''}`;
+            emptyEl.style.display = 'none';
+            tableContainer.style.display = 'block';
+            tbody.innerHTML = '';
 
-                    let typeLabel = 'Concurrent Edit';
-                    if (c.conflict_type === 'local_modified_remote_deleted') typeLabel = 'Local Edit vs Remote Delete';
-                    else if (c.conflict_type === 'remote_modified_local_deleted') typeLabel = 'Remote Edit vs Local Delete';
-                    else if (c.conflict_type === 'concurrent_addition') typeLabel = 'Concurrent Addition';
+            conflicts.forEach(c => {
+                const tr = document.createElement('tr');
+                tr.style.borderBottom = '1px solid var(--card-border)';
 
-                    const localInfo = c.local_size !== null ? `${c.local_size} bytes` : 'Deleted';
-                    const remoteInfo = c.remote_size !== null ? `${c.remote_size} bytes` : 'Deleted';
+                let typeLabel = 'Concurrent Edit';
+                if (c.conflict_type === 'local_modified_remote_deleted') typeLabel = 'Local Edit vs Remote Delete';
+                else if (c.conflict_type === 'remote_modified_local_deleted') typeLabel = 'Remote Edit vs Local Delete';
+                else if (c.conflict_type === 'concurrent_addition') typeLabel = 'Concurrent Addition';
 
-                    tr.innerHTML = `
+                const localInfo = c.local_size !== null ? `${c.local_size} bytes` : 'Deleted';
+                const remoteInfo = c.remote_size !== null ? `${c.remote_size} bytes` : 'Deleted';
+
+                tr.innerHTML = `
                     <td style="padding: 0.75rem 0.5rem; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; word-break: break-all;">
                         ${c.rel_path}
                     </td>
@@ -2488,491 +2527,490 @@
                         <button class="btn-mini" onclick="resolveConflict('${c.rel_path}', 'skip')" style="background: rgba(255, 255, 255, 0.05); color: var(--text-secondary);" title="Dismiss alert">Dismiss</button>
                     </td>
                 `;
-                    tbody.appendChild(tr);
-                });
-            }
+                tbody.appendChild(tr);
+            });
+        }
 
-            async function resolveConflict(relPath, resolution) {
-                addLogEntry('info', `Resolving conflict for '${relPath}' with '${resolution}'...`);
-                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    try {
-                        const data = await window.__TAURI_INTERNALS__.invoke('resolve_conflict', { path: relPath, resolution: resolution });
-                        addLogEntry('info', `Conflict resolution: ${data.status}`);
-                        await pollConflicts();
-                        await pollStatus();
-                        return;
-                    } catch (e) {
-                        addLogEntry('error', `Conflict resolution failed: ${e}`);
-                        return;
-                    }
-                }
+        async function resolveConflict(relPath, resolution) {
+            addLogEntry('info', `Resolving conflict for '${relPath}' with '${resolution}'...`);
+            if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
                 try {
-                    const res = await fetch('/api/conflicts/resolve', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ rel_path: relPath, resolution: resolution })
-                    });
-                    const data = await res.json();
-                    if (data.status) {
-                        addLogEntry('info', `Conflict resolution: ${data.status}`);
-                        await pollConflicts();
-                        await pollStatus();
-                    } else if (data.error) {
-                        addLogEntry('error', `Conflict resolution failed: ${data.error}`);
-                    }
+                    const data = await window.__TAURI_INTERNALS__.invoke('resolve_conflict', { path: relPath, resolution: resolution });
+                    addLogEntry('info', `Conflict resolution: ${data.status}`);
+                    await pollConflicts();
+                    await pollStatus();
+                    return;
                 } catch (e) {
-                    addLogEntry('error', `Error sending conflict resolution: ${e}`);
-                }
-            }
-
-            // ---------------------------------------------------------------------------
-            // Settings Modal & Cloud Providers Management
-            // ---------------------------------------------------------------------------
-
-            let loadedConfig = null;
-            let pickerCurrentPath = "";
-            let pickerCallback = null;
-
-            const PROVIDER_DEFS = [
-                {
-                    id: "google_credentials",
-                    name: "Google Drive",
-                    icon: "📁",
-                    color: "#4285F4",
-                    fields: [
-                        { key: "client_id", label: "OAuth Client ID", type: "text", mono: true },
-                        { key: "client_secret", label: "OAuth Client Secret", type: "password", mono: true },
-                        { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "dropbox_credentials",
-                    name: "Dropbox",
-                    icon: "📦",
-                    color: "#0061FF",
-                    fields: [
-                        { key: "client_id", label: "App Key", type: "text", mono: true },
-                        { key: "client_secret", label: "App Secret", type: "password", mono: true },
-                        { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "onedrive_credentials",
-                    name: "Microsoft OneDrive",
-                    icon: "☁️",
-                    color: "#0078D4",
-                    fields: [
-                        { key: "client_id", label: "Client Application ID", type: "text", mono: true },
-                        { key: "client_secret", label: "Client Secret Value", type: "password", mono: true },
-                        { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "nextcloud_credentials",
-                    name: "Nextcloud",
-                    icon: "🌐",
-                    color: "#0082C9",
-                    fields: [
-                        { key: "url", label: "Nextcloud Instance URL", type: "text", placeholder: "https://cloud.example.com", mono: true },
-                        { key: "username", label: "Username / App Token Name", type: "text" },
-                        { key: "password", label: "App Password", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "webdav_credentials",
-                    name: "WebDAV Server",
-                    icon: "🗄️",
-                    color: "#14b8a6",
-                    fields: [
-                        { key: "url", label: "WebDAV Endpoint URL", type: "text", placeholder: "https://dav.example.com/remote.php/webdav", mono: true },
-                        { key: "username", label: "Username", type: "text" },
-                        { key: "password", label: "Password", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "s3_credentials",
-                    name: "Amazon S3 / S3-Compatible",
-                    icon: "🪣",
-                    color: "#FF9900",
-                    fields: [
-                        { key: "bucket", label: "Bucket Name", type: "text", mono: true },
-                        { key: "region", label: "AWS Region", type: "text", placeholder: "us-east-1", mono: true },
-                        { key: "access_key", label: "Access Key ID", type: "text", mono: true },
-                        { key: "secret_key", label: "Secret Access Key", type: "password", mono: true },
-                        { key: "endpoint", label: "Custom Endpoint URL (e.g. MinIO)", type: "text", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "sftp_credentials",
-                    name: "SFTP / SSH",
-                    icon: "🔒",
-                    color: "#10B981",
-                    fields: [
-                        { key: "host", label: "Host Address", type: "text", mono: true },
-                        { key: "port", label: "Port", type: "number", value: 22 },
-                        { key: "username", label: "SSH Username", type: "text" },
-                        { key: "password", label: "Password (or leave blank if using key)", type: "password", mono: true },
-                        { key: "key_path", label: "Private Key Path", type: "text", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "mega_credentials",
-                    name: "MEGA (mega-rs)",
-                    icon: "🔴",
-                    color: "#D9272E",
-                    fields: [
-                        { key: "email", label: "Account Email", type: "text" },
-                        { key: "password", label: "Account Password", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "box_credentials",
-                    name: "Box.com",
-                    icon: "🟦",
-                    color: "#0061D5",
-                    fields: [
-                        { key: "client_id", label: "Client ID", type: "text", mono: true },
-                        { key: "client_secret", label: "Client Secret", type: "password", mono: true },
-                        { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "azure_blob_credentials",
-                    name: "Azure Blob Storage",
-                    icon: "🔷",
-                    color: "#0089D6",
-                    fields: [
-                        { key: "account", label: "Storage Account Name", type: "text", mono: true },
-                        { key: "container", label: "Container Name", type: "text", mono: true },
-                        { key: "key", label: "Account Key / SAS Token", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "b2_credentials",
-                    name: "Backblaze B2",
-                    icon: "🔥",
-                    color: "#E21E29",
-                    fields: [
-                        { key: "key_id", label: "Key ID", type: "text", mono: true },
-                        { key: "application_key", label: "Application Key", type: "password", mono: true },
-                        { key: "bucket", label: "Bucket Name", type: "text", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "pcloud_credentials",
-                    name: "pCloud",
-                    icon: "⚡",
-                    color: "#0EA5E9",
-                    fields: [
-                        { key: "username", label: "Username / Email", type: "text" },
-                        { key: "password", label: "Password", type: "password", mono: true },
-                        { key: "endpoint", label: "API Endpoint (e.g. api.pcloud.com)", type: "text", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "ftp_credentials",
-                    name: "FTP / FTPS (RFC 959 / 4217)",
-                    icon: "🌐",
-                    color: "#10B981",
-                    fields: [
-                        { key: "host", label: "FTP Host Address", type: "text", mono: true },
-                        { key: "port", label: "Port (default 21)", type: "number", placeholder: "21" },
-                        { key: "username", label: "FTP Username", type: "text" },
-                        { key: "password", label: "FTP Password", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "http_credentials",
-                    name: "HTTP / HTTPS Directory Server",
-                    icon: "🔗",
-                    color: "#38BDF8",
-                    fields: [
-                        { key: "url", label: "Base HTTP/HTTPS URL", type: "text", placeholder: "https://files.example.com/pub", mono: true },
-                        { key: "username", label: "Basic Auth Username (optional)", type: "text" },
-                        { key: "password", label: "Basic Auth Password (optional)", type: "password", mono: true },
-                        { key: "bearer_token", label: "Bearer Token (optional)", type: "password", mono: true },
-                        { key: "destination_folder", label: "Remote Subpath", type: "text", common: true }
-                    ]
-                },
-                {
-                    id: "smb_credentials",
-                    name: "SMB / CIFS Network Share",
-                    icon: "🖥️",
-                    color: "#A855F7",
-                    fields: [
-                        { key: "server", label: "SMB Server / NAS Hostname", type: "text", placeholder: "192.168.1.50 or nas.local", mono: true },
-                        { key: "share", label: "Share Name", type: "text", placeholder: "backups", mono: true },
-                        { key: "username", label: "SMB Username (optional)", type: "text" },
-                        { key: "password", label: "SMB Password (optional)", type: "password", mono: true },
-                        { key: "workgroup", label: "Workgroup / Domain (optional)", type: "text", placeholder: "WORKGROUP" },
-                        { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
-                    ]
-                }
-            ];
-
-            function showToast(message, icon = "✨") {
-                const toast = document.getElementById('toast');
-                if (!toast) return;
-                document.getElementById('toast-icon').textContent = icon;
-                document.getElementById('toast-message').textContent = message;
-                toast.classList.add('visible');
-                setTimeout(() => {
-                    toast.classList.remove('visible');
-                }, 3500);
-            }
-
-            let pendingConfirmAction = null;
-
-            function showConfirmModal(title, message, subtext, btnText, onConfirm) {
-                document.getElementById('confirm-modal-title').textContent = title;
-                document.getElementById('confirm-modal-message').textContent = message;
-                document.getElementById('confirm-modal-subtext').textContent = subtext || "";
-                document.getElementById('confirm-modal-btn').textContent = btnText || "Confirm";
-                pendingConfirmAction = onConfirm;
-                document.getElementById('confirm-modal').classList.add('open');
-            }
-
-            function closeConfirmModal() {
-                document.getElementById('confirm-modal').classList.remove('open');
-                pendingConfirmAction = null;
-            }
-
-            function executeConfirmedAction() {
-                if (pendingConfirmAction) {
-                    pendingConfirmAction();
-                }
-                closeConfirmModal();
-            }
-
-            function openHelpModal() {
-                document.getElementById('help-modal').classList.add('open');
-            }
-
-            function closeHelpModal() {
-                const m = document.getElementById('help-modal');
-                if (m) m.classList.remove('open');
-            }
-
-            let rawDaemonLogText = "";
-
-            async function openLogModal() {
-                const modal = document.getElementById('log-modal');
-                if (!modal) return;
-                modal.classList.add('open');
-                await fetchDaemonLogs();
-            }
-
-            function closeLogModal() {
-                const modal = document.getElementById('log-modal');
-                if (modal) modal.classList.remove('open');
-            }
-
-            async function fetchDaemonLogs() {
-                const view = document.getElementById('daemon-log-view');
-                const statusEl = document.getElementById('log-fetch-status');
-                if (statusEl) statusEl.textContent = 'Fetching daemon logs...';
-
-                let logText = "";
-                try {
-                    // 1. Try Tauri direct IPC command if running inside Tauri
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        try {
-                            logText = await window.__TAURI_INTERNALS__.invoke('logs');
-                        } catch (e) {
-                            console.warn("Tauri invoke('logs') failed, falling back to HTTP:", e);
-                        }
-                    }
-
-                    // 2. Fall back to Axum HTTP /api/logs
-                    if (!logText) {
-                        const baseUrl = (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:') ? 'http://127.0.0.1:8082' : '';
-                        const res = await fetch(`${baseUrl}/api/logs`);
-                        if (res.ok) {
-                            logText = await res.text();
-                        } else {
-                            logText = `(API returned status ${res.status}: ${res.statusText})`;
-                        }
-                    }
-                } catch (err) {
-                    console.error("fetchDaemonLogs error:", err);
-                    logText = `(Could not connect to daemon or fetch log file: ${err})`;
-                }
-
-                rawDaemonLogText = logText || "(Log file is empty)";
-                renderDaemonLogView();
-                if (statusEl) {
-                    const now = new Date().toLocaleTimeString();
-                    statusEl.textContent = `Last updated: ${now}`;
-                }
-            }
-
-            function renderDaemonLogView() {
-                const view = document.getElementById('daemon-log-view');
-                if (!view) return;
-                const countEl = document.getElementById('log-line-count');
-                const searchInput = document.getElementById('log-search-input');
-                const filterTerm = searchInput ? searchInput.value.toLowerCase().trim() : "";
-
-                let lines = rawDaemonLogText.split('\n');
-                if (countEl) countEl.textContent = `${lines.length} lines`;
-
-                if (filterTerm) {
-                    lines = lines.filter(l => l.toLowerCase().includes(filterTerm));
-                }
-
-                view.textContent = lines.join('\n');
-
-                const autoscroll = document.getElementById('log-autoscroll');
-                if (autoscroll && autoscroll.checked) {
-                    view.scrollTop = view.scrollHeight;
-                }
-            }
-
-            function filterDaemonLogs() {
-                renderDaemonLogView();
-            }
-
-            async function copyDaemonLogs() {
-                const view = document.getElementById('daemon-log-view');
-                const btn = document.getElementById('btn-copy-log');
-                if (!view) return;
-                try {
-                    await navigator.clipboard.writeText(view.textContent || rawDaemonLogText);
-                    if (btn) {
-                        const orig = btn.innerHTML;
-                        btn.innerHTML = '✓ Copied!';
-                        setTimeout(() => { btn.innerHTML = orig; }, 2000);
-                    }
-                    showToast("Logs copied to clipboard!", "📋");
-                } catch (err) {
-                    console.error("Clipboard copy error:", err);
-                    showToast("Failed to copy to clipboard", "⚠️");
-                }
-            }
-
-            function openExternalLogUrl() {
-                const url = (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:')
-                    ? 'http://127.0.0.1:8082/api/logs'
-                    : '/api/logs';
-                window.open(url, '_blank', 'noopener,noreferrer');
-            }
-
-            function handleModalBackdropClick(event, modalId) {
-                if (event.target && event.target.id === modalId) {
-                    if (modalId === 'settings-modal') closeSettingsModal();
-                    if (modalId === 'folder-picker-modal') closeFolderPickerModal();
-                    if (modalId === 'confirm-modal') closeConfirmModal();
-                    if (modalId === 'help-modal') closeHelpModal();
-                    if (modalId === 'log-modal') closeLogModal();
-                }
-            }
-
-            function initEventSource() {
-                try {
-                    const eventSource = new EventSource('/api/events');
-                    eventSource.onopen = () => {
-                        console.log("SSE connected to /api/events");
-                    };
-                    eventSource.onmessage = (event) => {
-                        try {
-                            const data = JSON.parse(event.data);
-                            if (data.type === 'sync_event' || data.type === 'file_event') {
-                                addLogEntry('info', `Event: ${data.action || 'sync'} on ${data.path || ''}`);
-                                const pulse = document.getElementById('status-pulse');
-                                if (pulse) {
-                                    pulse.className = 'status-dot syncing';
-                                    setTimeout(() => {
-                                        if (!isSyncing) pulse.className = isPaused ? 'status-dot disconnected' : 'status-dot';
-                                    }, 1500);
-                                }
-                            }
-                        } catch (e) {
-                            console.warn("Failed to parse SSE event payload:", e);
-                        }
-                    };
-                    eventSource.onerror = () => {
-                        console.warn("SSE connection error; browser will auto-reconnect.");
-                    };
-                } catch (err) {
-                    console.warn("EventSource not initialized:", err);
-                }
-            }
-
-            // Global keyboard accelerators (Principle 7: Flexibility and Efficiency of Use)
-            document.addEventListener('keydown', (e) => {
-                // Ignore keystrokes when editing text inputs
-                const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-                const isEditing = activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select';
-
-                // Escape closes open modals (Principle 3: User Control and Freedom)
-                if (e.key === 'Escape') {
-                    closeSettingsModal();
-                    closeFolderPickerModal();
-                    closeConfirmModal();
-                    closeHelpModal();
-                    closeLogModal();
+                    addLogEntry('error', `Conflict resolution failed: ${e}`);
                     return;
                 }
-
-                if (isEditing) return;
-
-                // Space: Toggle Pause / Resume
-                if (e.key === ' ' || e.code === 'Space') {
-                    e.preventDefault();
-                    togglePause();
-                } else if (e.key === 'F5' || (e.ctrlKey && e.key === 'r')) {
-                    e.preventDefault();
-                    triggerSync();
-                } else if (e.key === 'F1' || e.key === '?') {
-                    e.preventDefault();
-                    openHelpModal();
+            }
+            try {
+                const res = await fetch('/api/conflicts/resolve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ rel_path: relPath, resolution: resolution })
+                });
+                const data = await res.json();
+                if (data.status) {
+                    addLogEntry('info', `Conflict resolution: ${data.status}`);
+                    await pollConflicts();
+                    await pollStatus();
+                } else if (data.error) {
+                    addLogEntry('error', `Conflict resolution failed: ${data.error}`);
                 }
-            });
+            } catch (e) {
+                addLogEntry('error', `Error sending conflict resolution: ${e}`);
+            }
+        }
 
-            function switchSettingsTab(tabName) {
-                document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
-                document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.remove('active'));
+        // ---------------------------------------------------------------------------
+        // Settings Modal & Cloud Providers Management
+        // ---------------------------------------------------------------------------
 
-                const targetBtn = document.getElementById(`tab-btn-${tabName}`);
-                const targetPane = document.getElementById(`pane-${tabName}`);
-                if (targetBtn) targetBtn.classList.add('active');
-                if (targetPane) targetPane.classList.add('active');
+        let loadedConfig = null;
+        let pickerCurrentPath = "";
+        let pickerCallback = null;
+
+        const PROVIDER_DEFS = [
+            {
+                id: "google_credentials",
+                name: "Google Drive",
+                icon: "📁",
+                color: "#4285F4",
+                fields: [
+                    { key: "client_id", label: "OAuth Client ID", type: "text", mono: true },
+                    { key: "client_secret", label: "OAuth Client Secret", type: "password", mono: true },
+                    { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "dropbox_credentials",
+                name: "Dropbox",
+                icon: "📦",
+                color: "#0061FF",
+                fields: [
+                    { key: "client_id", label: "App Key", type: "text", mono: true },
+                    { key: "client_secret", label: "App Secret", type: "password", mono: true },
+                    { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "onedrive_credentials",
+                name: "Microsoft OneDrive",
+                icon: "☁️",
+                color: "#0078D4",
+                fields: [
+                    { key: "client_id", label: "Client Application ID", type: "text", mono: true },
+                    { key: "client_secret", label: "Client Secret Value", type: "password", mono: true },
+                    { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "nextcloud_credentials",
+                name: "Nextcloud",
+                icon: "🌐",
+                color: "#0082C9",
+                fields: [
+                    { key: "url", label: "Nextcloud Instance URL", type: "text", placeholder: "https://cloud.example.com", mono: true },
+                    { key: "username", label: "Username / App Token Name", type: "text" },
+                    { key: "password", label: "App Password", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "webdav_credentials",
+                name: "WebDAV Server",
+                icon: "🗄️",
+                color: "#14b8a6",
+                fields: [
+                    { key: "url", label: "WebDAV Endpoint URL", type: "text", placeholder: "https://dav.example.com/remote.php/webdav", mono: true },
+                    { key: "username", label: "Username", type: "text" },
+                    { key: "password", label: "Password", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "s3_credentials",
+                name: "Amazon S3 / S3-Compatible",
+                icon: "🪣",
+                color: "#FF9900",
+                fields: [
+                    { key: "bucket", label: "Bucket Name", type: "text", mono: true },
+                    { key: "region", label: "AWS Region", type: "text", placeholder: "us-east-1", mono: true },
+                    { key: "access_key", label: "Access Key ID", type: "text", mono: true },
+                    { key: "secret_key", label: "Secret Access Key", type: "password", mono: true },
+                    { key: "endpoint", label: "Custom Endpoint URL (e.g. MinIO)", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "sftp_credentials",
+                name: "SFTP / SSH",
+                icon: "🔒",
+                color: "#10B981",
+                fields: [
+                    { key: "host", label: "Host Address", type: "text", mono: true },
+                    { key: "port", label: "Port", type: "number", value: 22 },
+                    { key: "username", label: "SSH Username", type: "text" },
+                    { key: "password", label: "Password (or leave blank if using key)", type: "password", mono: true },
+                    { key: "key_path", label: "Private Key Path", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "mega_credentials",
+                name: "MEGA (mega-rs)",
+                icon: "🔴",
+                color: "#D9272E",
+                fields: [
+                    { key: "email", label: "Account Email", type: "text" },
+                    { key: "password", label: "Account Password", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "box_credentials",
+                name: "Box.com",
+                icon: "🟦",
+                color: "#0061D5",
+                fields: [
+                    { key: "client_id", label: "Client ID", type: "text", mono: true },
+                    { key: "client_secret", label: "Client Secret", type: "password", mono: true },
+                    { key: "refresh_token", label: "OAuth Refresh Token", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "azure_blob_credentials",
+                name: "Azure Blob Storage",
+                icon: "🔷",
+                color: "#0089D6",
+                fields: [
+                    { key: "account", label: "Storage Account Name", type: "text", mono: true },
+                    { key: "container", label: "Container Name", type: "text", mono: true },
+                    { key: "key", label: "Account Key / SAS Token", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "b2_credentials",
+                name: "Backblaze B2",
+                icon: "🔥",
+                color: "#E21E29",
+                fields: [
+                    { key: "key_id", label: "Key ID", type: "text", mono: true },
+                    { key: "application_key", label: "Application Key", type: "password", mono: true },
+                    { key: "bucket", label: "Bucket Name", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "pcloud_credentials",
+                name: "pCloud",
+                icon: "⚡",
+                color: "#0EA5E9",
+                fields: [
+                    { key: "username", label: "Username / Email", type: "text" },
+                    { key: "password", label: "Password", type: "password", mono: true },
+                    { key: "endpoint", label: "API Endpoint (e.g. api.pcloud.com)", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "ftp_credentials",
+                name: "FTP / FTPS (RFC 959 / 4217)",
+                icon: "🌐",
+                color: "#10B981",
+                fields: [
+                    { key: "host", label: "FTP Host Address", type: "text", mono: true },
+                    { key: "port", label: "Port (default 21)", type: "number", placeholder: "21" },
+                    { key: "username", label: "FTP Username", type: "text" },
+                    { key: "password", label: "FTP Password", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "http_credentials",
+                name: "HTTP / HTTPS Directory Server",
+                icon: "🔗",
+                color: "#38BDF8",
+                fields: [
+                    { key: "url", label: "Base HTTP/HTTPS URL", type: "text", placeholder: "https://files.example.com/pub", mono: true },
+                    { key: "username", label: "Basic Auth Username (optional)", type: "text" },
+                    { key: "password", label: "Basic Auth Password (optional)", type: "password", mono: true },
+                    { key: "bearer_token", label: "Bearer Token (optional)", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Subpath", type: "text", common: true }
+                ]
+            },
+            {
+                id: "smb_credentials",
+                name: "SMB / CIFS Network Share",
+                icon: "🖥️",
+                color: "#A855F7",
+                fields: [
+                    { key: "server", label: "SMB Server / NAS Hostname", type: "text", placeholder: "192.168.1.50 or nas.local", mono: true },
+                    { key: "share", label: "Share Name", type: "text", placeholder: "backups", mono: true },
+                    { key: "username", label: "SMB Username (optional)", type: "text" },
+                    { key: "password", label: "SMB Password (optional)", type: "password", mono: true },
+                    { key: "workgroup", label: "Workgroup / Domain (optional)", type: "text", placeholder: "WORKGROUP" },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            }
+        ];
+
+        function showToast(message, icon = "✨") {
+            const toast = document.getElementById('toast');
+            if (!toast) return;
+            document.getElementById('toast-icon').textContent = icon;
+            document.getElementById('toast-message').textContent = message;
+            toast.classList.add('visible');
+            setTimeout(() => {
+                toast.classList.remove('visible');
+            }, 3500);
+        }
+
+        let pendingConfirmAction = null;
+
+        function showConfirmModal(title, message, subtext, btnText, onConfirm) {
+            document.getElementById('confirm-modal-title').textContent = title;
+            document.getElementById('confirm-modal-message').textContent = message;
+            document.getElementById('confirm-modal-subtext').textContent = subtext || "";
+            document.getElementById('confirm-modal-btn').textContent = btnText || "Confirm";
+            pendingConfirmAction = onConfirm;
+            document.getElementById('confirm-modal').classList.add('open');
+        }
+
+        function closeConfirmModal() {
+            document.getElementById('confirm-modal').classList.remove('open');
+            pendingConfirmAction = null;
+        }
+
+        function executeConfirmedAction() {
+            if (pendingConfirmAction) {
+                pendingConfirmAction();
+            }
+            closeConfirmModal();
+        }
+
+        function openHelpModal() {
+            document.getElementById('help-modal').classList.add('open');
+        }
+
+        function closeHelpModal() {
+            const m = document.getElementById('help-modal');
+            if (m) m.classList.remove('open');
+        }
+
+        let rawDaemonLogText = "";
+
+        async function openLogModal() {
+            const modal = document.getElementById('log-modal');
+            if (!modal) return;
+            modal.classList.add('open');
+            await fetchDaemonLogs();
+        }
+
+        function closeLogModal() {
+            const modal = document.getElementById('log-modal');
+            if (modal) modal.classList.remove('open');
+        }
+
+        async function fetchDaemonLogs() {
+            const view = document.getElementById('daemon-log-view');
+            const statusEl = document.getElementById('log-fetch-status');
+            if (statusEl) statusEl.textContent = 'Fetching daemon logs...';
+
+            let logText = "";
+            try {
+                // 1. Try Tauri direct IPC command if running inside Tauri
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    try {
+                        logText = await window.__TAURI_INTERNALS__.invoke('logs');
+                    } catch (e) {
+                        console.warn("Tauri invoke('logs') failed, falling back to HTTP:", e);
+                    }
+                }
+
+                // 2. Fall back to Axum HTTP /api/logs
+                if (!logText) {
+                    const baseUrl = (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:') ? 'http://127.0.0.1:8082' : '';
+                    const res = await fetch(`${baseUrl}/api/logs`);
+                    if (res.ok) {
+                        logText = await res.text();
+                    } else {
+                        logText = `(API returned status ${res.status}: ${res.statusText})`;
+                    }
+                }
+            } catch (err) {
+                console.error("fetchDaemonLogs error:", err);
+                logText = `(Could not connect to daemon or fetch log file: ${err})`;
             }
 
-            function toggleProviderCard(cardId) {
-                const card = document.getElementById(cardId);
-                if (card) {
-                    card.classList.toggle('expanded');
-                }
+            rawDaemonLogText = logText || "(Log file is empty)";
+            renderDaemonLogView();
+            if (statusEl) {
+                const now = new Date().toLocaleTimeString();
+                statusEl.textContent = `Last updated: ${now}`;
+            }
+        }
+
+        function renderDaemonLogView() {
+            const view = document.getElementById('daemon-log-view');
+            if (!view) return;
+            const countEl = document.getElementById('log-line-count');
+            const searchInput = document.getElementById('log-search-input');
+            const filterTerm = searchInput ? searchInput.value.toLowerCase().trim() : "";
+
+            let lines = rawDaemonLogText.split('\n');
+            if (countEl) countEl.textContent = `${lines.length} lines`;
+
+            if (filterTerm) {
+                lines = lines.filter(l => l.toLowerCase().includes(filterTerm));
             }
 
-            function renderProviderCards() {
-                const container = document.getElementById('provider-cards-container');
-                if (!container) return;
+            view.textContent = lines.join('\n');
 
-                let html = "";
-                let enabledCount = 0;
+            const autoscroll = document.getElementById('log-autoscroll');
+            if (autoscroll && autoscroll.checked) {
+                view.scrollTop = view.scrollHeight;
+            }
+        }
 
-                PROVIDER_DEFS.forEach(prov => {
-                    const creds = loadedConfig ? loadedConfig[prov.id] : null;
-                    const isEnabled = creds && (creds.common ? (creds.common.enabled !== false) : true);
-                    const isEnabled = !!(creds && (creds.enabled !== false) && (creds.common ? creds.common.enabled !== false : true));
-                    if (isEnabled) enabledCount++;
+        function filterDaemonLogs() {
+            renderDaemonLogView();
+        }
 
-                    html += `
+        async function copyDaemonLogs() {
+            const view = document.getElementById('daemon-log-view');
+            const btn = document.getElementById('btn-copy-log');
+            if (!view) return;
+            try {
+                await navigator.clipboard.writeText(view.textContent || rawDaemonLogText);
+                if (btn) {
+                    const orig = btn.innerHTML;
+                    btn.innerHTML = '✓ Copied!';
+                    setTimeout(() => { btn.innerHTML = orig; }, 2000);
+                }
+                showToast("Logs copied to clipboard!", "📋");
+            } catch (err) {
+                console.error("Clipboard copy error:", err);
+                showToast("Failed to copy to clipboard", "⚠️");
+            }
+        }
+
+        function openExternalLogUrl() {
+            const url = (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:')
+                ? 'http://127.0.0.1:8082/api/logs'
+                : '/api/logs';
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+
+        function handleModalBackdropClick(event, modalId) {
+            if (event.target && event.target.id === modalId) {
+                if (modalId === 'settings-modal') closeSettingsModal();
+                if (modalId === 'folder-picker-modal') closeFolderPickerModal();
+                if (modalId === 'confirm-modal') closeConfirmModal();
+                if (modalId === 'help-modal') closeHelpModal();
+                if (modalId === 'log-modal') closeLogModal();
+            }
+        }
+
+        function initEventSource() {
+            try {
+                const eventSource = new EventSource('/api/events');
+                eventSource.onopen = () => {
+                    console.log("SSE connected to /api/events");
+                };
+                eventSource.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.type === 'sync_event' || data.type === 'file_event') {
+                            addLogEntry('info', `Event: ${data.action || 'sync'} on ${data.path || ''}`);
+                            const pulse = document.getElementById('status-pulse');
+                            if (pulse) {
+                                pulse.className = 'status-dot syncing';
+                                setTimeout(() => {
+                                    if (!isSyncing) pulse.className = isPaused ? 'status-dot disconnected' : 'status-dot';
+                                }, 1500);
+                            }
+                        }
+                    } catch (e) {
+                        console.warn("Failed to parse SSE event payload:", e);
+                    }
+                };
+                eventSource.onerror = () => {
+                    console.warn("SSE connection error; browser will auto-reconnect.");
+                };
+            } catch (err) {
+                console.warn("EventSource not initialized:", err);
+            }
+        }
+
+        // Global keyboard accelerators (Principle 7: Flexibility and Efficiency of Use)
+        document.addEventListener('keydown', (e) => {
+            // Ignore keystrokes when editing text inputs
+            const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+            const isEditing = activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select';
+
+            // Escape closes open modals (Principle 3: User Control and Freedom)
+            if (e.key === 'Escape') {
+                closeSettingsModal();
+                closeFolderPickerModal();
+                closeConfirmModal();
+                closeHelpModal();
+                closeLogModal();
+                return;
+            }
+
+            if (isEditing) return;
+
+            // Space: Toggle Pause / Resume
+            if (e.key === ' ' || e.code === 'Space') {
+                e.preventDefault();
+                togglePause();
+            } else if (e.key === 'F5' || (e.ctrlKey && e.key === 'r')) {
+                e.preventDefault();
+                triggerSync();
+            } else if (e.key === 'F1' || e.key === '?') {
+                e.preventDefault();
+                openHelpModal();
+            }
+        });
+
+        function switchSettingsTab(tabName) {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.remove('active'));
+
+            const targetBtn = document.getElementById(`tab-btn-${tabName}`);
+            const targetPane = document.getElementById(`pane-${tabName}`);
+            if (targetBtn) targetBtn.classList.add('active');
+            if (targetPane) targetPane.classList.add('active');
+        }
+
+        function toggleProviderCard(cardId) {
+            const card = document.getElementById(cardId);
+            if (card) {
+                card.classList.toggle('expanded');
+            }
+        }
+
+        function renderProviderCards() {
+            const container = document.getElementById('provider-cards-container');
+            if (!container) return;
+
+            let html = "";
+            let enabledCount = 0;
+
+            PROVIDER_DEFS.forEach(prov => {
+                const creds = loadedConfig ? loadedConfig[prov.id] : null;
+                const isEnabled = !!(creds && (creds.enabled !== false) && (creds.common ? creds.common.enabled !== false : true));
+                if (isEnabled) enabledCount++;
+
+                html += `
                     <div class="provider-card" id="card-${prov.id}">
                         <div class="provider-card-header" onclick="toggleProviderCard('card-${prov.id}')">
                             <div class="provider-card-left">
@@ -2995,15 +3033,15 @@
 
                         <div class="provider-card-body">
                             ${prov.fields.map(f => {
-                        let val = "";
-                        if (creds) {
-                            if (f.common && creds.common) {
-                                val = creds.common[f.key] || "";
-                            } else {
-                                val = creds[f.key] || "";
-                            }
+                    let val = "";
+                    if (creds) {
+                        if (f.common && creds.common) {
+                            val = creds.common[f.key] || "";
+                        } else {
+                            val = creds[f.key] || "";
                         }
-                        return `
+                    }
+                    return `
                                     <div class="form-group">
                                         <label class="form-label">${f.label}</label>
                                         <input type="${f.type || 'text'}" 
@@ -3013,1029 +3051,1029 @@
                                                placeholder="${f.placeholder || ''}">
                                     </div>
                                 `;
-                    }).join('')}
+                }).join('')}
                         </div>
                     </div>
                 `;
-                });
+            });
 
-                container.innerHTML = html;
-                const badge = document.getElementById('enabled-providers-badge');
-                if (badge) badge.textContent = enabledCount;
+            container.innerHTML = html;
+            const badge = document.getElementById('enabled-providers-badge');
+            if (badge) badge.textContent = enabledCount;
+        }
+
+        function onProviderToggleChange(provId) {
+            let enabledCount = 0;
+            PROVIDER_DEFS.forEach(prov => {
+                const toggle = document.getElementById(`toggle-${prov.id}`);
+                if (toggle && toggle.checked) enabledCount++;
+            });
+            const badge = document.getElementById('enabled-providers-badge');
+            if (badge) badge.textContent = enabledCount;
+        }
+
+        async function openSettingsModal() {
+            const modal = document.getElementById('settings-modal');
+            if (!modal) return;
+
+            addLogEntry('info', "Loading settings configuration...");
+            try {
+                let cfg = null;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    cfg = await window.__TAURI_INTERNALS__.invoke('get_config');
+                } else {
+                    const res = await fetch('/api/config');
+                    if (res.ok) cfg = await res.json();
+                }
+
+                if (cfg) {
+                    loadedConfig = cfg;
+                    document.getElementById('cfg-watch-dir').value = cfg.watch_directory || "";
+                    document.getElementById('cfg-state-dir').value = cfg.state_directory || "sync_state";
+                    document.getElementById('cfg-exclusions').value = (cfg.exclude || []).join(', ');
+                    const cpVal = (cfg.conflict_policy || "rename-local").toLowerCase().replace(/_/g, '-');
+                    const cpSelect = document.getElementById('cfg-conflict-policy');
+                    if (cpSelect) {
+                        if (cpVal === 'overwritelocal' || cpVal === 'keep-remote') cpSelect.value = 'keep-remote';
+                        else if (cpVal === 'overwriteremote' || cpVal === 'keep-local') cpSelect.value = 'keep-local';
+                        else if (cpVal === 'renameremote' || cpVal === 'rename-remote') cpSelect.value = 'rename-remote';
+                        else if (cpVal === 'keepnewer' || cpVal === 'keep-newer') cpSelect.value = 'keep-newer';
+                        else if (cpVal === 'manual') cpSelect.value = 'manual';
+                        else cpSelect.value = 'rename-local';
+                    }
+                    document.getElementById('cfg-pull-interval').value = cfg.pull_interval_secs || 30;
+                    document.getElementById('cfg-max-concurrency').value = cfg.max_concurrency || 4;
+                    document.getElementById('cfg-dry-run').checked = !!cfg.dry_run;
+                }
+            } catch (err) {
+                console.warn("Could not load configuration directly, using active status:", err);
             }
 
-            function onProviderToggleChange(provId) {
-                let enabledCount = 0;
+            renderProviderCards();
+            modal.classList.add('open');
+        }
+
+        function closeSettingsModal() {
+            const modal = document.getElementById('settings-modal');
+            if (modal) modal.classList.remove('open');
+        }
+
+        async function saveSettingsModal() {
+            const btn = document.getElementById('btn-save-settings');
+            btn.innerHTML = `<span class="spinner"></span> <span>Saving...</span>`;
+            btn.setAttribute('disabled', 'true');
+
+            try {
+                if (!loadedConfig && window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    try { loadedConfig = await window.__TAURI_INTERNALS__.invoke('get_config'); } catch (_) { }
+                }
+                // Build updated config payload
+                const watchDir = document.getElementById('cfg-watch-dir').value.trim();
+                const conflictPolicy = document.getElementById('cfg-conflict-policy')?.value || "rename-local";
+                const pullInterval = parseInt(document.getElementById('cfg-pull-interval').value, 10) || 30;
+                const maxConcurrency = parseInt(document.getElementById('cfg-max-concurrency').value, 10) || 4;
+                const dryRun = document.getElementById('cfg-dry-run').checked;
+                const exclusions = document.getElementById('cfg-exclusions').value
+                    .split(',')
+                    .map(s => s.trim())
+                    .filter(s => s.length > 0);
+
+                let newConfig = loadedConfig ? JSON.parse(JSON.stringify(loadedConfig)) : {};
+                newConfig.watch_directory = watchDir;
+                newConfig.conflict_policy = conflictPolicy;
+                newConfig.pull_interval_secs = pullInterval;
+                newConfig.max_concurrency = maxConcurrency;
+                newConfig.dry_run = dryRun;
+                newConfig.exclude = exclusions;
+
+                // Extract credentials
                 PROVIDER_DEFS.forEach(prov => {
-                    const toggle = document.getElementById(`toggle-${prov.id}`);
-                    if (toggle && toggle.checked) enabledCount++;
+                    const isEnabled = document.getElementById(`toggle-${prov.id}`)?.checked;
+                    let obj = newConfig[prov.id] ? JSON.parse(JSON.stringify(newConfig[prov.id])) : {};
+                    if (obj.common && typeof obj.common === 'object') {
+                        Object.assign(obj, obj.common);
+                        delete obj.common;
+                    }
+                    let hasValue = false;
+
+                    prov.fields.forEach(f => {
+                        const input = document.getElementById(`field-${prov.id}-${f.key}`);
+                        if (input) {
+                            const val = input.value.trim();
+                            if (val) {
+                                hasValue = true;
+                                obj[f.key] = f.type === 'number' ? (parseInt(val, 10) || 0) : val;
+                            }
+                        }
+                    });
+
+                    if (isEnabled || hasValue) {
+                        obj.enabled = !!isEnabled;
+                        newConfig[prov.id] = obj;
+                    } else {
+                        newConfig[prov.id] = null;
+                    }
                 });
-                const badge = document.getElementById('enabled-providers-badge');
-                if (badge) badge.textContent = enabledCount;
-            }
 
-            async function openSettingsModal() {
-                const modal = document.getElementById('settings-modal');
-                if (!modal) return;
-
-                addLogEntry('info', "Loading settings configuration...");
-                try {
-                    let cfg = null;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        cfg = await window.__TAURI_INTERNALS__.invoke('get_config');
-                    } else {
-                        const res = await fetch('/api/config');
-                        if (res.ok) cfg = await res.json();
-                    }
-
-                    if (cfg) {
-                        loadedConfig = cfg;
-                        document.getElementById('cfg-watch-dir').value = cfg.watch_directory || "";
-                        document.getElementById('cfg-state-dir').value = cfg.state_directory || "sync_state";
-                        document.getElementById('cfg-exclusions').value = (cfg.exclude || []).join(', ');
-                        const cpVal = (cfg.conflict_policy || "rename-local").toLowerCase().replace(/_/g, '-');
-                        const cpSelect = document.getElementById('cfg-conflict-policy');
-                        if (cpSelect) {
-                            if (cpVal === 'overwritelocal' || cpVal === 'keep-remote') cpSelect.value = 'keep-remote';
-                            else if (cpVal === 'overwriteremote' || cpVal === 'keep-local') cpSelect.value = 'keep-local';
-                            else if (cpVal === 'renameremote' || cpVal === 'rename-remote') cpSelect.value = 'rename-remote';
-                            else if (cpVal === 'keepnewer' || cpVal === 'keep-newer') cpSelect.value = 'keep-newer';
-                            else if (cpVal === 'manual') cpSelect.value = 'manual';
-                            else cpSelect.value = 'rename-local';
-                        }
-                        document.getElementById('cfg-pull-interval').value = cfg.pull_interval_secs || 30;
-                        document.getElementById('cfg-max-concurrency').value = cfg.max_concurrency || 4;
-                        document.getElementById('cfg-dry-run').checked = !!cfg.dry_run;
-                    }
-                } catch (err) {
-                    console.warn("Could not load configuration directly, using active status:", err);
-                }
-
-                renderProviderCards();
-                modal.classList.add('open');
-            }
-
-            function closeSettingsModal() {
-                const modal = document.getElementById('settings-modal');
-                if (modal) modal.classList.remove('open');
-            }
-
-            async function saveSettingsModal() {
-                const btn = document.getElementById('btn-save-settings');
-                btn.innerHTML = `<span class="spinner"></span> <span>Saving...</span>`;
-                btn.setAttribute('disabled', 'true');
-
-                try {
-                    if (!loadedConfig && window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        try { loadedConfig = await window.__TAURI_INTERNALS__.invoke('get_config'); } catch (_) { }
-                    }
-                    // Build updated config payload
-                    const watchDir = document.getElementById('cfg-watch-dir').value.trim();
-                    const conflictPolicy = document.getElementById('cfg-conflict-policy')?.value || "rename-local";
-                    const pullInterval = parseInt(document.getElementById('cfg-pull-interval').value, 10) || 30;
-                    const maxConcurrency = parseInt(document.getElementById('cfg-max-concurrency').value, 10) || 4;
-                    const dryRun = document.getElementById('cfg-dry-run').checked;
-                    const exclusions = document.getElementById('cfg-exclusions').value
-                        .split(',')
-                        .map(s => s.trim())
-                        .filter(s => s.length > 0);
-
-                    let newConfig = loadedConfig ? JSON.parse(JSON.stringify(loadedConfig)) : {};
-                    newConfig.watch_directory = watchDir;
-                    newConfig.conflict_policy = conflictPolicy;
-                    newConfig.pull_interval_secs = pullInterval;
-                    newConfig.max_concurrency = maxConcurrency;
-                    newConfig.dry_run = dryRun;
-                    newConfig.exclude = exclusions;
-
-                    // Extract credentials
-                    PROVIDER_DEFS.forEach(prov => {
-                        const isEnabled = document.getElementById(`toggle-${prov.id}`)?.checked;
-                        let obj = newConfig[prov.id] ? JSON.parse(JSON.stringify(newConfig[prov.id])) : {};
-                        if (obj.common && typeof obj.common === 'object') {
-                            Object.assign(obj, obj.common);
-                            delete obj.common;
-                        }
-                        let hasValue = false;
-
-                        prov.fields.forEach(f => {
-                            const input = document.getElementById(`field-${prov.id}-${f.key}`);
-                            if (input) {
-                                const val = input.value.trim();
-                                if (val) {
-                                    hasValue = true;
-                                    obj[f.key] = f.type === 'number' ? (parseInt(val, 10) || 0) : val;
-                                }
-                            }
-                        });
-
-                        if (isEnabled || hasValue) {
-                            obj.enabled = !!isEnabled;
-                            newConfig[prov.id] = obj;
-                        } else {
-                            newConfig[prov.id] = null;
-                        }
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    await window.__TAURI_INTERNALS__.invoke('save_config', { config: newConfig });
+                } else {
+                    await fetch('/api/config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(newConfig)
                     });
-
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        await window.__TAURI_INTERNALS__.invoke('save_config', { config: newConfig });
-                    } else {
-                        await fetch('/api/config', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(newConfig)
-                        });
-                    }
-
-                    showToast("Configuration saved and synchronization reconfigured!", "✓");
-                    addLogEntry('info', `Saved settings. Watched directory updated to: ${watchDir}`);
-                    closeSettingsModal();
-                    await pollStatus();
-                } catch (err) {
-                    console.error("Save config error:", err);
-                    addLogEntry('error', `Failed to save configuration: ${err}`);
-                    showToast(`Save error: ${err}`, "✕");
-                } finally {
-                    btn.innerHTML = `<span>💾</span> <span>Save & Apply Settings</span>`;
-                    btn.removeAttribute('disabled');
                 }
+
+                showToast("Configuration saved and synchronization reconfigured!", "✓");
+                addLogEntry('info', `Saved settings. Watched directory updated to: ${watchDir}`);
+                closeSettingsModal();
+                await pollStatus();
+            } catch (err) {
+                console.error("Save config error:", err);
+                addLogEntry('error', `Failed to save configuration: ${err}`);
+                showToast(`Save error: ${err}`, "✕");
+            } finally {
+                btn.innerHTML = `<span>💾</span> <span>Save & Apply Settings</span>`;
+                btn.removeAttribute('disabled');
             }
+        }
 
-            // ---------------------------------------------------------------------------
-            // Diagnostics, Integrity & Deduplication Tools
-            // ---------------------------------------------------------------------------
+        // ---------------------------------------------------------------------------
+        // Diagnostics, Integrity & Deduplication Tools
+        // ---------------------------------------------------------------------------
 
-            function openToolsModal() {
-                document.getElementById('tools-modal').classList.add('open');
-            }
+        function openToolsModal() {
+            document.getElementById('tools-modal').classList.add('open');
+        }
 
-            function closeToolsModal() {
-                document.getElementById('tools-modal').classList.remove('open');
-            }
+        function closeToolsModal() {
+            document.getElementById('tools-modal').classList.remove('open');
+        }
 
-            function switchToolsTab(tab) {
-                const tabs = ['verify', 'dedupe', 'analytics', 'preview', 'trash', 'transfer'];
-                tabs.forEach(t => {
-                    const btn = document.getElementById(`tab-btn-tools-${t}`);
-                    const pane = document.getElementById(`tools-tab-${t}`);
-                    if (btn) btn.classList.toggle('active', t === tab);
-                    if (pane) pane.style.display = (t === tab) ? 'block' : 'none';
-                });
-            }
+        function switchToolsTab(tab) {
+            const tabs = ['verify', 'dedupe', 'analytics', 'preview', 'trash', 'transfer'];
+            tabs.forEach(t => {
+                const btn = document.getElementById(`tab-btn-tools-${t}`);
+                const pane = document.getElementById(`tools-tab-${t}`);
+                if (btn) btn.classList.toggle('active', t === tab);
+                if (pane) pane.style.display = (t === tab) ? 'block' : 'none';
+            });
+        }
 
-            async function runIntegrityVerification() {
-                const btn = document.getElementById('btn-run-verify');
-                const resEl = document.getElementById('tools-verify-results');
-                const subpath = document.getElementById('tools-verify-subpath').value.trim();
-                const checksum = document.getElementById('tools-verify-checksum').checked;
+        async function runIntegrityVerification() {
+            const btn = document.getElementById('btn-run-verify');
+            const resEl = document.getElementById('tools-verify-results');
+            const subpath = document.getElementById('tools-verify-subpath').value.trim();
+            const checksum = document.getElementById('tools-verify-checksum').checked;
 
-                btn.innerHTML = `<span class="spinner"></span> <span>Verifying...</span>`;
-                btn.setAttribute('disabled', 'true');
-                resEl.innerHTML = `<p style="color: var(--text-secondary);">Scanning local directory and comparing with remote backend...</p>`;
+            btn.innerHTML = `<span class="spinner"></span> <span>Verifying...</span>`;
+            btn.setAttribute('disabled', 'true');
+            resEl.innerHTML = `<p style="color: var(--text-secondary);">Scanning local directory and comparing with remote backend...</p>`;
 
-                try {
-                    let data;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        data = await window.__TAURI_INTERNALS__.invoke('verify_sync', {
-                            remotePath: subpath || null,
-                            compareChecksums: checksum
-                        });
-                    } else {
-                        resEl.innerHTML = `<p style="color: var(--accent-amber);">Integrity verification is available when connected to the local daemon or running inside the desktop app.</p>`;
-                        return;
-                    }
-
-                    if (!Array.isArray(data) || data.length === 0) {
-                        resEl.innerHTML = `<p style="color: var(--accent-amber);">No active backends available to verify against.</p>`;
-                        return;
-                    }
-
-                    let html = "";
-                    data.forEach(item => {
-                        html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
-                        html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Provider: ${item.backend}</h4>`;
-                        if (item.error) {
-                            html += `<div style="color: #f43f5e;">Error: ${item.error}</div>`;
-                        } else if (item.report) {
-                            const rep = item.report;
-                            const ok = rep.mismatched.length === 0 && rep.missing_on_remote.length === 0 && rep.missing_on_local.length === 0;
-                            html += `<div style="display: flex; gap: 1rem; margin-bottom: 0.5rem; flex-wrap: wrap;">`;
-                            html += `<div><strong>Total Checked:</strong> ${rep.total_files_checked}</div>`;
-                            html += `<div><strong>Matched:</strong> <span style="color: #10b981;">${rep.matched.length}</span></div>`;
-                            html += `<div><strong>Mismatched:</strong> <span style="color: ${rep.mismatched.length ? '#f43f5e' : '#10b981'};">${rep.mismatched.length}</span></div>`;
-                            html += `<div><strong>Missing on Cloud:</strong> <span style="color: ${rep.missing_on_remote.length ? '#f59e0b' : '#10b981'};">${rep.missing_on_remote.length}</span></div>`;
-                            html += `<div><strong>Missing Locally:</strong> <span style="color: ${rep.missing_on_local.length ? '#f59e0b' : '#10b981'};">${rep.missing_on_local.length}</span></div>`;
-                            html += `<div><strong>Duration:</strong> ${rep.duration_ms}ms</div>`;
-                            html += `</div>`;
-                            if (ok) {
-                                html += `<div style="color: #10b981; font-weight: 600;">✓ 100% In Sync! All files and sizes match perfectly.</div>`;
-                            } else {
-                                if (rep.mismatched.length > 0) {
-                                    html += `<div style="color: #f43f5e; font-weight: 600; margin-top: 0.4rem;">Discrepancies:</div>`;
-                                    rep.mismatched.forEach(m => {
-                                        html += `<div style="font-size: 0.82rem; margin-left: 0.5rem;">• <code>${m.relative_path}</code>: ${m.reason}</div>`;
-                                    });
-                                }
-                            }
-                        }
-                        html += `</div>`;
+            try {
+                let data;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    data = await window.__TAURI_INTERNALS__.invoke('verify_sync', {
+                        remotePath: subpath || null,
+                        compareChecksums: checksum
                     });
-                    resEl.innerHTML = html;
-                } catch (err) {
-                    resEl.innerHTML = `<div style="color: #f43f5e;">Failed to run verification: ${err}</div>`;
-                } finally {
-                    btn.innerHTML = `🔍 Run Verification`;
-                    btn.removeAttribute('disabled');
-                }
-            }
-
-            async function runDedupeScan() {
-                const btn = document.getElementById('btn-run-dedupe');
-                const resEl = document.getElementById('tools-dedupe-results');
-                const subpath = document.getElementById('tools-dedupe-subpath').value.trim();
-
-                btn.innerHTML = `<span class="spinner"></span> <span>Scanning...</span>`;
-                btn.setAttribute('disabled', 'true');
-                resEl.innerHTML = `<p style="color: var(--text-secondary);">Scanning remote cloud hierarchy for duplicate content...</p>`;
-
-                try {
-                    let data;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        data = await window.__TAURI_INTERNALS__.invoke('scan_duplicates', {
-                            remotePath: subpath || null
-                        });
-                    } else {
-                        resEl.innerHTML = `<p style="color: var(--accent-amber);">Dedupe scanner is available in desktop and mobile app modes.</p>`;
-                        return;
-                    }
-
-                    if (!Array.isArray(data) || data.length === 0) {
-                        resEl.innerHTML = `<p style="color: var(--accent-amber);">No active backends available to scan.</p>`;
-                        return;
-                    }
-
-                    let html = "";
-                    data.forEach(item => {
-                        html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
-                        html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Provider: ${item.backend}</h4>`;
-                        if (item.error) {
-                            html += `<div style="color: #f43f5e;">Error: ${item.error}</div>`;
-                        } else if (item.duplicate_groups) {
-                            const groups = item.duplicate_groups;
-                            if (groups.length === 0) {
-                                html += `<div style="color: #10b981; font-weight: 600;">✓ No duplicate files detected on this backend.</div>`;
-                            } else {
-                                html += `<div style="color: #f59e0b; margin-bottom: 0.5rem; font-weight: 600;">Found ${groups.length} duplicate group(s):</div>`;
-                                groups.forEach((g, idx) => {
-                                    html += `<div style="background: rgba(255,255,255,0.03); padding: 0.5rem 0.75rem; border-radius: 6px; margin-bottom: 0.4rem; font-size: 0.82rem;">`;
-                                    html += `<strong>Group #${idx + 1} (${(g.size / 1024).toFixed(1)} KB each):</strong>`;
-                                    g.files.forEach(f => {
-                                        html += `<div style="margin-left: 0.75rem; color: var(--text-secondary);">• <code>${f.path}</code></div>`;
-                                    });
-                                    html += `</div>`;
-                                });
-                            }
-                        }
-                        html += `</div>`;
-                    });
-                    resEl.innerHTML = html;
-                } catch (err) {
-                    resEl.innerHTML = `<div style="color: #f43f5e;">Failed to scan duplicates: ${err}</div>`;
-                } finally {
-                    btn.innerHTML = `♻️ Scan for Duplicates`;
-                    btn.removeAttribute('disabled');
-                }
-            }
-
-            async function runStorageAnalytics() {
-                const btn = document.getElementById('btn-run-analytics');
-                const resEl = document.getElementById('tools-analytics-results');
-                const subpath = document.getElementById('tools-analytics-subpath').value.trim();
-
-                btn.innerHTML = `<span class="spinner"></span> <span>Analyzing...</span>`;
-                btn.setAttribute('disabled', 'true');
-                resEl.innerHTML = `<p style="color: var(--text-secondary);">Computing remote storage hierarchy statistics and tree...</p>`;
-
-                try {
-                    let statsData, treeData;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        [statsData, treeData] = await Promise.all([
-                            window.__TAURI_INTERNALS__.invoke('get_storage_analytics', { remotePath: subpath || null }),
-                            window.__TAURI_INTERNALS__.invoke('get_remote_tree', { remotePath: subpath || null, maxDepth: 5 })
-                        ]);
-                    } else {
-                        resEl.innerHTML = `<p style="color: var(--accent-amber);">Analytics is available in desktop and mobile app modes.</p>`;
-                        return;
-                    }
-
-                    let html = "";
-                    if (Array.isArray(statsData)) {
-                        statsData.forEach((item, idx) => {
-                            const treeItem = Array.isArray(treeData) ? treeData[idx] : null;
-                            html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
-                            html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Provider: ${item.backend}</h4>`;
-                            if (item.error) {
-                                html += `<div style="color: #f43f5e;">Error: ${item.error}</div>`;
-                            } else if (item.analytics) {
-                                const an = item.analytics;
-                                const totalMB = (an.total_bytes / (1024 * 1024)).toFixed(2);
-                                html += `<div style="display: flex; gap: 1.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">`;
-                                html += `<div><strong>Total Files:</strong> ${an.total_files}</div>`;
-                                html += `<div><strong>Total Folders:</strong> ${an.total_folders}</div>`;
-                                html += `<div><strong>Total Size:</strong> ${totalMB} MB (${an.total_bytes} bytes)</div>`;
-                                html += `<div><strong>Max Depth:</strong> ${an.max_directory_depth}</div>`;
-                                html += `</div>`;
-
-                                if (treeItem && treeItem.ascii) {
-                                    html += `<div style="margin-top: 0.5rem;"><strong style="font-size: 0.85rem;">Directory Tree:</strong></div>`;
-                                    html += `<pre style="font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; background: rgba(0,0,0,0.5); padding: 0.75rem; border-radius: 6px; overflow-x: auto; max-height: 250px; color: #a5f3fc; border: 1px solid rgba(255,255,255,0.06);">${treeItem.ascii}</pre>`;
-                                }
-                            }
-                            html += `</div>`;
-                        });
-                    }
-                    resEl.innerHTML = html || "<p>No data returned.</p>";
-                } catch (err) {
-                    resEl.innerHTML = `<div style="color: #f43f5e;">Failed to compute analytics: ${err}</div>`;
-                } finally {
-                    btn.innerHTML = `📊 Compute Size & Tree`;
-                    btn.removeAttribute('disabled');
-                }
-            }
-
-            async function runSyncPreview() {
-                const btn = document.getElementById('btn-run-preview');
-                const resEl = document.getElementById('tools-preview-results');
-
-                btn.innerHTML = `<span class="spinner"></span> <span>Planning...</span>`;
-                btn.setAttribute('disabled', 'true');
-                resEl.innerHTML = `<p style="color: var(--text-secondary);">Calculating planned synchronization actions...</p>`;
-
-                try {
-                    let data;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        data = await window.__TAURI_INTERNALS__.invoke('preview_sync');
-                    } else {
-                        resEl.innerHTML = `<p style="color: var(--accent-amber);">Sync preview is available in desktop and mobile app modes.</p>`;
-                        return;
-                    }
-
-                    if (!Array.isArray(data) || data.length === 0) {
-                        resEl.innerHTML = `<div style="color: #10b981; font-weight: 600;">✓ In Sync: No file operations planned. Everything is up to date!</div>`;
-                        return;
-                    }
-
-                    let html = "";
-                    data.forEach(plan => {
-                        const uploads = plan.uploads || [];
-                        const downloads = plan.downloads || [];
-                        const deletes = plan.deletions || [];
-
-                        html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
-                        html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Target: ${plan.backend_name || 'Cloud Backend'}</h4>`;
-                        html += `<div style="display: flex; gap: 1rem; margin-bottom: 0.5rem; font-size: 0.85rem;">`;
-                        html += `<div><strong>Uploads:</strong> <span style="color: #10b981;">${uploads.length}</span></div>`;
-                        html += `<div><strong>Downloads:</strong> <span style="color: #0ea5e9;">${downloads.length}</span></div>`;
-                        html += `<div><strong>Deletions:</strong> <span style="color: #f43f5e;">${deletes.length}</span></div>`;
-                        html += `</div>`;
-                        html += `</div>`;
-                    });
-                    resEl.innerHTML = html;
-                } catch (err) {
-                    resEl.innerHTML = `<div style="color: #f43f5e;">Failed to preview sync: ${err}</div>`;
-                } finally {
-                    btn.innerHTML = `👁️ Refresh Preview`;
-                    btn.removeAttribute('disabled');
-                }
-            }
-
-            async function loadTrashVersions() {
-                const btn = document.getElementById('btn-run-trash');
-                const resEl = document.getElementById('tools-trash-results');
-                if (btn) {
-                    btn.innerHTML = `<span class="spinner"></span> <span>Loading...</span>`;
-                    btn.setAttribute('disabled', 'true');
-                }
-
-                try {
-                    let data;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        data = await window.__TAURI_INTERNALS__.invoke('list_trash_versions');
-                    } else {
-                        const resp = await fetch('/api/trash');
-                        data = await resp.json();
-                    }
-
-                    if (!Array.isArray(data) || data.length === 0) {
-                        resEl.innerHTML = `<div style="color: var(--text-secondary);">No archived file versions in trash yet. Versions are automatically stored whenever files are overwritten or deleted.</div>`;
-                        return;
-                    }
-
-                    let html = `<div style="display: flex; flex-direction: column; gap: 0.5rem;">`;
-                    data.forEach(v => {
-                        const kb = (v.size / 1024).toFixed(1);
-                        html += `<div style="background: rgba(0,0,0,0.35); padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">`;
-                        html += `<div>`;
-                        html += `<div style="color: #fff; font-weight: 600;">${v.original_filename}</div>`;
-                        html += `<div style="font-size: 0.78rem; color: var(--text-secondary);">Snapshot: <code>${v.archived_at}</code> • Size: ${kb} KB</div>`;
-                        html += `</div>`;
-                        html += `<button type="button" class="btn-mini" onclick="restoreTrashVersion('${v.id}')">⏪ Restore</button>`;
-                        html += `</div>`;
-                    });
-                    html += `</div>`;
-                    resEl.innerHTML = html;
-                } catch (err) {
-                    resEl.innerHTML = `<div style="color: #f43f5e;">Failed to load archived versions: ${err}</div>`;
-                } finally {
-                    if (btn) {
-                        btn.innerHTML = `🔄 Refresh Versions`;
-                        btn.removeAttribute('disabled');
-                    }
-                }
-            }
-
-            async function restoreTrashVersion(archiveId) {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        await window.__TAURI_INTERNALS__.invoke('restore_trash_version', { archiveId });
-                    } else {
-                        await fetch('/api/trash/restore', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ archive_id: archiveId })
-                        });
-                    }
-                    showToast(`Restored snapshot ${archiveId} to watched folder!`, "⏪");
-                    addLogEntry('info', `Restored file version snapshot: ${archiveId}`);
-                } catch (err) {
-                    showToast(`Failed to restore version: ${err}`, "✕");
-                }
-            }
-
-            async function runCloudTransfer() {
-                const btn = document.getElementById('btn-run-transfer');
-                const resEl = document.getElementById('tools-transfer-results');
-                const src = document.getElementById('tools-transfer-src').value.trim();
-                const dst = document.getElementById('tools-transfer-dst').value.trim();
-                const delExtra = document.getElementById('tools-transfer-sync').checked;
-
-                if (!src || !dst) {
-                    resEl.innerHTML = `<div style="color: var(--accent-amber);">Please enter both a source backend name and a destination backend name.</div>`;
+                } else {
+                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Integrity verification is available when connected to the local daemon or running inside the desktop app.</p>`;
                     return;
                 }
 
-                btn.innerHTML = `<span class="spinner"></span> <span>Transferring...</span>`;
-                btn.setAttribute('disabled', 'true');
-                resEl.innerHTML = `<p style="color: var(--text-secondary);">Transferring files directly from ${src} to ${dst}...</p>`;
+                if (!Array.isArray(data) || data.length === 0) {
+                    resEl.innerHTML = `<p style="color: var(--accent-amber);">No active backends available to verify against.</p>`;
+                    return;
+                }
 
-                try {
-                    let rep;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        rep = await window.__TAURI_INTERNALS__.invoke('transfer_cloud_to_cloud', {
-                            sourceBackend: src,
-                            destBackend: dst,
-                            deleteExtraneous: delExtra
-                        });
-                    } else {
-                        resEl.innerHTML = `<div style="color: var(--accent-amber);">Direct Cloud-to-Cloud transfer requires Tauri IPC or daemon control connection.</div>`;
-                        return;
+                let html = "";
+                data.forEach(item => {
+                    html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
+                    html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Provider: ${item.backend}</h4>`;
+                    if (item.error) {
+                        html += `<div style="color: #f43f5e;">Error: ${item.error}</div>`;
+                    } else if (item.report) {
+                        const rep = item.report;
+                        const ok = rep.mismatched.length === 0 && rep.missing_on_remote.length === 0 && rep.missing_on_local.length === 0;
+                        html += `<div style="display: flex; gap: 1rem; margin-bottom: 0.5rem; flex-wrap: wrap;">`;
+                        html += `<div><strong>Total Checked:</strong> ${rep.total_files_checked}</div>`;
+                        html += `<div><strong>Matched:</strong> <span style="color: #10b981;">${rep.matched.length}</span></div>`;
+                        html += `<div><strong>Mismatched:</strong> <span style="color: ${rep.mismatched.length ? '#f43f5e' : '#10b981'};">${rep.mismatched.length}</span></div>`;
+                        html += `<div><strong>Missing on Cloud:</strong> <span style="color: ${rep.missing_on_remote.length ? '#f59e0b' : '#10b981'};">${rep.missing_on_remote.length}</span></div>`;
+                        html += `<div><strong>Missing Locally:</strong> <span style="color: ${rep.missing_on_local.length ? '#f59e0b' : '#10b981'};">${rep.missing_on_local.length}</span></div>`;
+                        html += `<div><strong>Duration:</strong> ${rep.duration_ms}ms</div>`;
+                        html += `</div>`;
+                        if (ok) {
+                            html += `<div style="color: #10b981; font-weight: 600;">✓ 100% In Sync! All files and sizes match perfectly.</div>`;
+                        } else {
+                            if (rep.mismatched.length > 0) {
+                                html += `<div style="color: #f43f5e; font-weight: 600; margin-top: 0.4rem;">Discrepancies:</div>`;
+                                rep.mismatched.forEach(m => {
+                                    html += `<div style="font-size: 0.82rem; margin-left: 0.5rem;">• <code>${m.relative_path}</code>: ${m.reason}</div>`;
+                                });
+                            }
+                        }
                     }
+                    html += `</div>`;
+                });
+                resEl.innerHTML = html;
+            } catch (err) {
+                resEl.innerHTML = `<div style="color: #f43f5e;">Failed to run verification: ${err}</div>`;
+            } finally {
+                btn.innerHTML = `🔍 Run Verification`;
+                btn.removeAttribute('disabled');
+            }
+        }
 
-                    let html = `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; border: 1px solid var(--card-border);">`;
-                    html += `<h4 style="color: #10b981; margin-bottom: 0.5rem;">✓ Cloud-to-Cloud Transfer Complete (${rep.source_backend} ➔ ${rep.destination_backend})</h4>`;
-                    html += `<div style="display: flex; gap: 1.5rem; flex-wrap: wrap;">`;
-                    html += `<div><strong>Transferred:</strong> ${rep.files_transferred} file(s)</div>`;
-                    html += `<div><strong>Skipped (Identical):</strong> ${rep.files_skipped} file(s)</div>`;
-                    html += `<div><strong>Deleted Extraneous:</strong> ${rep.files_deleted_on_dest} file(s)</div>`;
-                    html += `<div><strong>Bytes Moved:</strong> ${(rep.bytes_transferred / 1024).toFixed(1)} KB</div>`;
-                    html += `<div><strong>Duration:</strong> ${rep.duration_ms}ms</div>`;
-                    html += `</div></div>`;
-                    resEl.innerHTML = html;
-                } catch (err) {
-                    resEl.innerHTML = `<div style="color: #f43f5e;">Cloud-to-Cloud transfer failed: ${err}</div>`;
-                } finally {
-                    btn.innerHTML = `☁️⇄☁️ Start Transfer`;
+        async function runDedupeScan() {
+            const btn = document.getElementById('btn-run-dedupe');
+            const resEl = document.getElementById('tools-dedupe-results');
+            const subpath = document.getElementById('tools-dedupe-subpath').value.trim();
+
+            btn.innerHTML = `<span class="spinner"></span> <span>Scanning...</span>`;
+            btn.setAttribute('disabled', 'true');
+            resEl.innerHTML = `<p style="color: var(--text-secondary);">Scanning remote cloud hierarchy for duplicate content...</p>`;
+
+            try {
+                let data;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    data = await window.__TAURI_INTERNALS__.invoke('scan_duplicates', {
+                        remotePath: subpath || null
+                    });
+                } else {
+                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Dedupe scanner is available in desktop and mobile app modes.</p>`;
+                    return;
+                }
+
+                if (!Array.isArray(data) || data.length === 0) {
+                    resEl.innerHTML = `<p style="color: var(--accent-amber);">No active backends available to scan.</p>`;
+                    return;
+                }
+
+                let html = "";
+                data.forEach(item => {
+                    html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
+                    html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Provider: ${item.backend}</h4>`;
+                    if (item.error) {
+                        html += `<div style="color: #f43f5e;">Error: ${item.error}</div>`;
+                    } else if (item.duplicate_groups) {
+                        const groups = item.duplicate_groups;
+                        if (groups.length === 0) {
+                            html += `<div style="color: #10b981; font-weight: 600;">✓ No duplicate files detected on this backend.</div>`;
+                        } else {
+                            html += `<div style="color: #f59e0b; margin-bottom: 0.5rem; font-weight: 600;">Found ${groups.length} duplicate group(s):</div>`;
+                            groups.forEach((g, idx) => {
+                                html += `<div style="background: rgba(255,255,255,0.03); padding: 0.5rem 0.75rem; border-radius: 6px; margin-bottom: 0.4rem; font-size: 0.82rem;">`;
+                                html += `<strong>Group #${idx + 1} (${(g.size / 1024).toFixed(1)} KB each):</strong>`;
+                                g.files.forEach(f => {
+                                    html += `<div style="margin-left: 0.75rem; color: var(--text-secondary);">• <code>${f.path}</code></div>`;
+                                });
+                                html += `</div>`;
+                            });
+                        }
+                    }
+                    html += `</div>`;
+                });
+                resEl.innerHTML = html;
+            } catch (err) {
+                resEl.innerHTML = `<div style="color: #f43f5e;">Failed to scan duplicates: ${err}</div>`;
+            } finally {
+                btn.innerHTML = `♻️ Scan for Duplicates`;
+                btn.removeAttribute('disabled');
+            }
+        }
+
+        async function runStorageAnalytics() {
+            const btn = document.getElementById('btn-run-analytics');
+            const resEl = document.getElementById('tools-analytics-results');
+            const subpath = document.getElementById('tools-analytics-subpath').value.trim();
+
+            btn.innerHTML = `<span class="spinner"></span> <span>Analyzing...</span>`;
+            btn.setAttribute('disabled', 'true');
+            resEl.innerHTML = `<p style="color: var(--text-secondary);">Computing remote storage hierarchy statistics and tree...</p>`;
+
+            try {
+                let statsData, treeData;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    [statsData, treeData] = await Promise.all([
+                        window.__TAURI_INTERNALS__.invoke('get_storage_analytics', { remotePath: subpath || null }),
+                        window.__TAURI_INTERNALS__.invoke('get_remote_tree', { remotePath: subpath || null, maxDepth: 5 })
+                    ]);
+                } else {
+                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Analytics is available in desktop and mobile app modes.</p>`;
+                    return;
+                }
+
+                let html = "";
+                if (Array.isArray(statsData)) {
+                    statsData.forEach((item, idx) => {
+                        const treeItem = Array.isArray(treeData) ? treeData[idx] : null;
+                        html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
+                        html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Provider: ${item.backend}</h4>`;
+                        if (item.error) {
+                            html += `<div style="color: #f43f5e;">Error: ${item.error}</div>`;
+                        } else if (item.analytics) {
+                            const an = item.analytics;
+                            const totalMB = (an.total_bytes / (1024 * 1024)).toFixed(2);
+                            html += `<div style="display: flex; gap: 1.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">`;
+                            html += `<div><strong>Total Files:</strong> ${an.total_files}</div>`;
+                            html += `<div><strong>Total Folders:</strong> ${an.total_folders}</div>`;
+                            html += `<div><strong>Total Size:</strong> ${totalMB} MB (${an.total_bytes} bytes)</div>`;
+                            html += `<div><strong>Max Depth:</strong> ${an.max_directory_depth}</div>`;
+                            html += `</div>`;
+
+                            if (treeItem && treeItem.ascii) {
+                                html += `<div style="margin-top: 0.5rem;"><strong style="font-size: 0.85rem;">Directory Tree:</strong></div>`;
+                                html += `<pre style="font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; background: rgba(0,0,0,0.5); padding: 0.75rem; border-radius: 6px; overflow-x: auto; max-height: 250px; color: #a5f3fc; border: 1px solid rgba(255,255,255,0.06);">${treeItem.ascii}</pre>`;
+                            }
+                        }
+                        html += `</div>`;
+                    });
+                }
+                resEl.innerHTML = html || "<p>No data returned.</p>";
+            } catch (err) {
+                resEl.innerHTML = `<div style="color: #f43f5e;">Failed to compute analytics: ${err}</div>`;
+            } finally {
+                btn.innerHTML = `📊 Compute Size & Tree`;
+                btn.removeAttribute('disabled');
+            }
+        }
+
+        async function runSyncPreview() {
+            const btn = document.getElementById('btn-run-preview');
+            const resEl = document.getElementById('tools-preview-results');
+
+            btn.innerHTML = `<span class="spinner"></span> <span>Planning...</span>`;
+            btn.setAttribute('disabled', 'true');
+            resEl.innerHTML = `<p style="color: var(--text-secondary);">Calculating planned synchronization actions...</p>`;
+
+            try {
+                let data;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    data = await window.__TAURI_INTERNALS__.invoke('preview_sync');
+                } else {
+                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Sync preview is available in desktop and mobile app modes.</p>`;
+                    return;
+                }
+
+                if (!Array.isArray(data) || data.length === 0) {
+                    resEl.innerHTML = `<div style="color: #10b981; font-weight: 600;">✓ In Sync: No file operations planned. Everything is up to date!</div>`;
+                    return;
+                }
+
+                let html = "";
+                data.forEach(plan => {
+                    const uploads = plan.uploads || [];
+                    const downloads = plan.downloads || [];
+                    const deletes = plan.deletions || [];
+
+                    html += `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; margin-bottom: 0.75rem; border: 1px solid var(--card-border);">`;
+                    html += `<h4 style="color: #67e8f9; margin-bottom: 0.5rem;">Target: ${plan.backend_name || 'Cloud Backend'}</h4>`;
+                    html += `<div style="display: flex; gap: 1rem; margin-bottom: 0.5rem; font-size: 0.85rem;">`;
+                    html += `<div><strong>Uploads:</strong> <span style="color: #10b981;">${uploads.length}</span></div>`;
+                    html += `<div><strong>Downloads:</strong> <span style="color: #0ea5e9;">${downloads.length}</span></div>`;
+                    html += `<div><strong>Deletions:</strong> <span style="color: #f43f5e;">${deletes.length}</span></div>`;
+                    html += `</div>`;
+                    html += `</div>`;
+                });
+                resEl.innerHTML = html;
+            } catch (err) {
+                resEl.innerHTML = `<div style="color: #f43f5e;">Failed to preview sync: ${err}</div>`;
+            } finally {
+                btn.innerHTML = `👁️ Refresh Preview`;
+                btn.removeAttribute('disabled');
+            }
+        }
+
+        async function loadTrashVersions() {
+            const btn = document.getElementById('btn-run-trash');
+            const resEl = document.getElementById('tools-trash-results');
+            if (btn) {
+                btn.innerHTML = `<span class="spinner"></span> <span>Loading...</span>`;
+                btn.setAttribute('disabled', 'true');
+            }
+
+            try {
+                let data;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    data = await window.__TAURI_INTERNALS__.invoke('list_trash_versions');
+                } else {
+                    const resp = await fetch('/api/trash');
+                    data = await resp.json();
+                }
+
+                if (!Array.isArray(data) || data.length === 0) {
+                    resEl.innerHTML = `<div style="color: var(--text-secondary);">No archived file versions in trash yet. Versions are automatically stored whenever files are overwritten or deleted.</div>`;
+                    return;
+                }
+
+                let html = `<div style="display: flex; flex-direction: column; gap: 0.5rem;">`;
+                data.forEach(v => {
+                    const kb = (v.size / 1024).toFixed(1);
+                    html += `<div style="background: rgba(0,0,0,0.35); padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">`;
+                    html += `<div>`;
+                    html += `<div style="color: #fff; font-weight: 600;">${v.original_filename}</div>`;
+                    html += `<div style="font-size: 0.78rem; color: var(--text-secondary);">Snapshot: <code>${v.archived_at}</code> • Size: ${kb} KB</div>`;
+                    html += `</div>`;
+                    html += `<button type="button" class="btn-mini" onclick="restoreTrashVersion('${v.id}')">⏪ Restore</button>`;
+                    html += `</div>`;
+                });
+                html += `</div>`;
+                resEl.innerHTML = html;
+            } catch (err) {
+                resEl.innerHTML = `<div style="color: #f43f5e;">Failed to load archived versions: ${err}</div>`;
+            } finally {
+                if (btn) {
+                    btn.innerHTML = `🔄 Refresh Versions`;
                     btn.removeAttribute('disabled');
                 }
             }
+        }
 
-            // ---------------------------------------------------------------------------
-            // Mobile-Friendly Directory Picker Dialog
-            // ---------------------------------------------------------------------------
-
-            function openFolderPickerModal(callback) {
-                pickerCallback = callback;
-                const modal = document.getElementById('folder-picker-modal');
-                if (modal) {
-                    modal.classList.add('open');
-                    browseFolder(document.getElementById('cfg-watch-dir')?.value || "");
+        async function restoreTrashVersion(archiveId) {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    await window.__TAURI_INTERNALS__.invoke('restore_trash_version', { archiveId });
+                } else {
+                    await fetch('/api/trash/restore', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ archive_id: archiveId })
+                    });
                 }
+                showToast(`Restored snapshot ${archiveId} to watched folder!`, "⏪");
+                addLogEntry('info', `Restored file version snapshot: ${archiveId}`);
+            } catch (err) {
+                showToast(`Failed to restore version: ${err}`, "✕");
+            }
+        }
+
+        async function runCloudTransfer() {
+            const btn = document.getElementById('btn-run-transfer');
+            const resEl = document.getElementById('tools-transfer-results');
+            const src = document.getElementById('tools-transfer-src').value.trim();
+            const dst = document.getElementById('tools-transfer-dst').value.trim();
+            const delExtra = document.getElementById('tools-transfer-sync').checked;
+
+            if (!src || !dst) {
+                resEl.innerHTML = `<div style="color: var(--accent-amber);">Please enter both a source backend name and a destination backend name.</div>`;
+                return;
             }
 
-            function closeFolderPickerModal() {
-                const modal = document.getElementById('folder-picker-modal');
-                if (modal) modal.classList.remove('open');
-                pickerCallback = null;
+            btn.innerHTML = `<span class="spinner"></span> <span>Transferring...</span>`;
+            btn.setAttribute('disabled', 'true');
+            resEl.innerHTML = `<p style="color: var(--text-secondary);">Transferring files directly from ${src} to ${dst}...</p>`;
+
+            try {
+                let rep;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    rep = await window.__TAURI_INTERNALS__.invoke('transfer_cloud_to_cloud', {
+                        sourceBackend: src,
+                        destBackend: dst,
+                        deleteExtraneous: delExtra
+                    });
+                } else {
+                    resEl.innerHTML = `<div style="color: var(--accent-amber);">Direct Cloud-to-Cloud transfer requires Tauri IPC or daemon control connection.</div>`;
+                    return;
+                }
+
+                let html = `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; border: 1px solid var(--card-border);">`;
+                html += `<h4 style="color: #10b981; margin-bottom: 0.5rem;">✓ Cloud-to-Cloud Transfer Complete (${rep.source_backend} ➔ ${rep.destination_backend})</h4>`;
+                html += `<div style="display: flex; gap: 1.5rem; flex-wrap: wrap;">`;
+                html += `<div><strong>Transferred:</strong> ${rep.files_transferred} file(s)</div>`;
+                html += `<div><strong>Skipped (Identical):</strong> ${rep.files_skipped} file(s)</div>`;
+                html += `<div><strong>Deleted Extraneous:</strong> ${rep.files_deleted_on_dest} file(s)</div>`;
+                html += `<div><strong>Bytes Moved:</strong> ${(rep.bytes_transferred / 1024).toFixed(1)} KB</div>`;
+                html += `<div><strong>Duration:</strong> ${rep.duration_ms}ms</div>`;
+                html += `</div></div>`;
+                resEl.innerHTML = html;
+            } catch (err) {
+                resEl.innerHTML = `<div style="color: #f43f5e;">Cloud-to-Cloud transfer failed: ${err}</div>`;
+            } finally {
+                btn.innerHTML = `☁️⇄☁️ Start Transfer`;
+                btn.removeAttribute('disabled');
             }
+        }
 
-            async function browseFolder(targetPath) {
-                const listEl = document.getElementById('picker-folder-list');
-                listEl.innerHTML = `<div style="text-align: center; color: var(--text-secondary); padding: 1.5rem;"><span class="spinner"></span> Loading directories...</div>`;
+        // ---------------------------------------------------------------------------
+        // Mobile-Friendly Directory Picker Dialog
+        // ---------------------------------------------------------------------------
 
-                try {
-                    let data = null;
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        data = await window.__TAURI_INTERNALS__.invoke('list_directory', { path: targetPath || null });
-                    } else {
-                        const res = await fetch(`/api/browse?path=${encodeURIComponent(targetPath || "")}`);
-                        if (res.ok) data = await res.json();
-                    }
+        function openFolderPickerModal(callback) {
+            pickerCallback = callback;
+            const modal = document.getElementById('folder-picker-modal');
+            if (modal) {
+                modal.classList.add('open');
+                browseFolder(document.getElementById('cfg-watch-dir')?.value || "");
+            }
+        }
 
-                    if (!data) throw new Error("Could not retrieve directory entries");
+        function closeFolderPickerModal() {
+            const modal = document.getElementById('folder-picker-modal');
+            if (modal) modal.classList.remove('open');
+            pickerCallback = null;
+        }
 
-                    pickerCurrentPath = data.current;
-                    renderBreadcrumbs(data.current);
-                    renderPresets(data.presets || []);
+        async function browseFolder(targetPath) {
+            const listEl = document.getElementById('picker-folder-list');
+            listEl.innerHTML = `<div style="text-align: center; color: var(--text-secondary); padding: 1.5rem;"><span class="spinner"></span> Loading directories...</div>`;
 
-                    let itemsHtml = "";
-                    if (data.parent) {
-                        itemsHtml += `
+            try {
+                let data = null;
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    data = await window.__TAURI_INTERNALS__.invoke('list_directory', { path: targetPath || null });
+                } else {
+                    const res = await fetch(`/api/browse?path=${encodeURIComponent(targetPath || "")}`);
+                    if (res.ok) data = await res.json();
+                }
+
+                if (!data) throw new Error("Could not retrieve directory entries");
+
+                pickerCurrentPath = data.current;
+                renderBreadcrumbs(data.current);
+                renderPresets(data.presets || []);
+
+                let itemsHtml = "";
+                if (data.parent) {
+                    itemsHtml += `
                         <div class="folder-item up-item" onclick="browseFolder('${escapePath(data.parent)}')">
                             <span>⬆</span>
                             <span>.. [Up to ${escapeHtml(data.parent.split(/[\\/]/).pop() || data.parent)}]</span>
                         </div>
                     `;
-                    }
+                }
 
-                    if (data.subdirectories && data.subdirectories.length > 0) {
-                        data.subdirectories.forEach(sub => {
-                            const subPath = (data.current.endsWith('/') || data.current.endsWith('\\'))
-                                ? `${data.current}${sub}`
-                                : `${data.current}/${sub}`;
-                            itemsHtml += `
+                if (data.subdirectories && data.subdirectories.length > 0) {
+                    data.subdirectories.forEach(sub => {
+                        const subPath = (data.current.endsWith('/') || data.current.endsWith('\\'))
+                            ? `${data.current}${sub}`
+                            : `${data.current}/${sub}`;
+                        itemsHtml += `
                             <div class="folder-item" onclick="browseFolder('${escapePath(subPath)}')">
                                 <span>📁</span>
                                 <span>${escapeHtml(sub)}</span>
                             </div>
                         `;
-                        });
-                    } else {
-                        itemsHtml += `<div style="color: var(--text-secondary); font-style: italic; padding: 1rem; text-align: center;">No subfolders inside this folder.</div>`;
-                    }
-
-                    listEl.innerHTML = itemsHtml;
-                } catch (err) {
-                    console.error("Browse folder error:", err);
-                    listEl.innerHTML = `<div style="color: var(--accent-rose); padding: 1rem;">Failed to browse directory: ${escapeHtml(err.message || String(err))}</div>`;
+                    });
+                } else {
+                    itemsHtml += `<div style="color: var(--text-secondary); font-style: italic; padding: 1rem; text-align: center;">No subfolders inside this folder.</div>`;
                 }
+
+                listEl.innerHTML = itemsHtml;
+            } catch (err) {
+                console.error("Browse folder error:", err);
+                listEl.innerHTML = `<div style="color: var(--accent-rose); padding: 1rem;">Failed to browse directory: ${escapeHtml(err.message || String(err))}</div>`;
             }
+        }
 
-            function renderBreadcrumbs(currentPath) {
-                const bc = document.getElementById('picker-breadcrumbs');
-                if (!bc) return;
+        function renderBreadcrumbs(currentPath) {
+            const bc = document.getElementById('picker-breadcrumbs');
+            if (!bc) return;
 
-                const parts = currentPath.split(/[\\/]/).filter(p => p.length > 0);
-                const isWindows = currentPath.includes(':');
+            const parts = currentPath.split(/[\\/]/).filter(p => p.length > 0);
+            const isWindows = currentPath.includes(':');
 
-                let html = "";
-                let accumulated = isWindows ? "" : "/";
+            let html = "";
+            let accumulated = isWindows ? "" : "/";
 
-                parts.forEach((part, idx) => {
-                    accumulated += (accumulated.endsWith('/') || accumulated.endsWith('\\') || accumulated === "") ? part : `/${part}`;
-                    const captured = accumulated;
-                    html += `<span class="breadcrumb-crumb" onclick="browseFolder('${escapePath(captured)}')">${escapeHtml(part)}</span>`;
-                    if (idx < parts.length - 1) {
-                        html += ` <span style="color: rgba(255, 255, 255, 0.2);">/</span> `;
-                    }
-                });
+            parts.forEach((part, idx) => {
+                accumulated += (accumulated.endsWith('/') || accumulated.endsWith('\\') || accumulated === "") ? part : `/${part}`;
+                const captured = accumulated;
+                html += `<span class="breadcrumb-crumb" onclick="browseFolder('${escapePath(captured)}')">${escapeHtml(part)}</span>`;
+                if (idx < parts.length - 1) {
+                    html += ` <span style="color: rgba(255, 255, 255, 0.2);">/</span> `;
+                }
+            });
 
-                bc.innerHTML = html || `<span class="breadcrumb-crumb" onclick="browseFolder('')">/</span>`;
-            }
+            bc.innerHTML = html || `<span class="breadcrumb-crumb" onclick="browseFolder('')">/</span>`;
+        }
 
-            function renderPresets(presets) {
-                const container = document.getElementById('picker-presets');
-                if (!container) return;
+        function renderPresets(presets) {
+            const container = document.getElementById('picker-presets');
+            if (!container) return;
 
-                container.innerHTML = presets.map(p => `
+            container.innerHTML = presets.map(p => `
                 <div class="preset-chip" onclick="browseFolder('${escapePath(p.path)}')">
                     <span>${p.name === 'Home' ? '🏠' : '📁'}</span>
                     <span>${escapeHtml(p.name)}</span>
                 </div>
             `).join('');
-            }
+        }
 
-            async function pickerCreateSubfolder() {
-                const input = document.getElementById('picker-new-folder-name');
-                const name = input.value.trim();
-                if (!name) return;
+        async function pickerCreateSubfolder() {
+            const input = document.getElementById('picker-new-folder-name');
+            const name = input.value.trim();
+            if (!name) return;
 
-                const fullPath = (pickerCurrentPath.endsWith('/') || pickerCurrentPath.endsWith('\\'))
-                    ? `${pickerCurrentPath}${name}`
-                    : `${pickerCurrentPath}/${name}`;
+            const fullPath = (pickerCurrentPath.endsWith('/') || pickerCurrentPath.endsWith('\\'))
+                ? `${pickerCurrentPath}${name}`
+                : `${pickerCurrentPath}/${name}`;
 
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        await window.__TAURI_INTERNALS__.invoke('create_directory', { path: fullPath });
-                    } else {
-                        await fetch('/api/mkdir', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ path: fullPath })
-                        });
-                    }
-                    input.value = "";
-                    showToast(`Created folder '${name}'`, "✓");
-                    browseFolder(fullPath);
-                } catch (err) {
-                    showToast(`Failed to create folder: ${err}`, "✕");
-                }
-            }
-
-            function confirmFolderSelection() {
-                if (pickerCallback && pickerCurrentPath) {
-                    pickerCallback(pickerCurrentPath);
-                }
-                closeFolderPickerModal();
-            }
-
-            async function applyFolderSelection(newPath) {
-                if (!newPath) return;
-                addLogEntry('info', `Updating watched folder to: ${newPath}`);
-                try {
-                    // If modal is open, update input
-                    const input = document.getElementById('cfg-watch-dir');
-                    if (input) input.value = newPath;
-
-                    // Also save directly if called from main dashboard
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const cfg = await window.__TAURI_INTERNALS__.invoke('get_config');
-                        cfg.watch_directory = newPath;
-                        await window.__TAURI_INTERNALS__.invoke('save_config', { config: cfg });
-                        showToast(`Watched folder updated to ${newPath}`, "✓");
-                        await pollStatus();
-                    }
-                } catch (err) {
-                    console.error("Apply folder selection error:", err);
-                }
-            }
-
-            function escapePath(p) {
-                return p.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-            }
-
-            function escapeHtml(str) {
-                return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            }
-
-            // ---------------------------------------------------------------------------
-            // Google Photos Equivalence Hub (Mobile & Desktop)
-            // ---------------------------------------------------------------------------
-            let currentPhotosConfig = null;
-            let photosTimelineCache = [];
-
-            async function openPhotosModal() {
-                document.getElementById('photos-modal').classList.add('open');
-                await loadPhotosConfig();
-                await loadPhotosStats();
-                await loadPhotosTimeline();
-                await loadPhotosAlbums();
-            }
-
-            function closePhotosModal() {
-                document.getElementById('photos-modal').classList.remove('open');
-            }
-
-            function switchPhotosTab(tabName) {
-                const tabs = ['timeline', 'albums', 'search', 'config'];
-                tabs.forEach(t => {
-                    const el = document.getElementById(`photos-tab-${t}`);
-                    const btn = document.getElementById(`tab-btn-photos-${t}`);
-                    if (el) el.style.display = (t === tabName) ? 'block' : 'none';
-                    if (btn) btn.classList.toggle('active', t === tabName);
-                });
-            }
-
-            function setAndroidDCIMPreset() {
-                const input = document.getElementById('photos-cfg-source');
-                if (input) input.value = '/storage/emulated/0/DCIM/Camera';
-                showToast('Set source path to Android DCIM/Camera');
-            }
-
-            async function loadPhotosConfig() {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        currentPhotosConfig = await window.__TAURI_INTERNALS__.invoke('photos_get_config');
-                        if (currentPhotosConfig) {
-                            document.getElementById('photos-cfg-source').value = currentPhotosConfig.source_folder || '';
-                            document.getElementById('photos-cfg-provider').value = currentPhotosConfig.destination_provider || 'google_drive';
-                            document.getElementById('photos-cfg-dest-folder').value = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
-                            document.getElementById('photos-cfg-strategy').value = currentPhotosConfig.strategy || 'YearMonth';
-
-                            document.getElementById('photos-active-provider').textContent = formatProviderName(currentPhotosConfig.destination_provider);
-                            document.getElementById('photos-active-folder').textContent = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
-                        }
-                    }
-                } catch (e) {
-                    console.warn('Failed to load photos config via Tauri:', e);
-                }
-            }
-
-            function formatProviderName(key) {
-                const map = {
-                    'google_drive': 'Google Drive',
-                    'onedrive': 'OneDrive',
-                    'dropbox': 'Dropbox',
-                    's3': 'Amazon S3',
-                    'mega': 'MEGA Cloud',
-                    'box': 'Box',
-                    'webdav': 'WebDAV / Nextcloud',
-                    'azure_blob': 'Azure Blob',
-                    'local': 'Local Simulation'
-                };
-                return map[key] || key;
-            }
-
-            async function savePhotosConfiguration() {
-                const config = {
-                    source_folder: document.getElementById('photos-cfg-source').value.trim(),
-                    destination_provider: document.getElementById('photos-cfg-provider').value,
-                    destination_folder: document.getElementById('photos-cfg-dest-folder').value.trim() || 'GooglePhotos_Backup',
-                    strategy: document.getElementById('photos-cfg-strategy').value,
-                    auto_sync: true,
-                    sync_interval_mins: 60,
-                    provider_settings: currentPhotosConfig ? currentPhotosConfig.provider_settings || {} : {}
-                };
-
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        await window.__TAURI_INTERNALS__.invoke('photos_save_config', { config });
-                        showToast('Photos backup configuration saved');
-                        await loadPhotosConfig();
-                    }
-                } catch (e) {
-                    alert('Failed to save photos config: ' + e);
-                }
-            }
-
-            async function resetPhotosConfigToDefaults() {
-                document.getElementById('photos-cfg-source').value = '/storage/emulated/0/DCIM/Camera';
-                document.getElementById('photos-cfg-provider').value = 'google_drive';
-                document.getElementById('photos-cfg-dest-folder').value = 'GooglePhotos_Backup';
-                document.getElementById('photos-cfg-strategy').value = 'YearMonth';
-            }
-
-            async function triggerPhotosSync() {
-                const btn = document.getElementById('btn-photos-sync-now');
-                const icon = document.getElementById('photos-sync-icon');
-                const label = document.getElementById('photos-sync-label');
-
-                if (btn) btn.disabled = true;
-                if (icon) icon.textContent = '⏳';
-                if (label) label.textContent = 'Syncing Photos...';
-
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const res = await window.__TAURI_INTERNALS__.invoke('photos_sync');
-                        showToast(`✅ Synced ${res.files_imported} new photos (${res.files_skipped_duplicates} duplicates skipped)`);
-                        await loadPhotosStats();
-                        await loadPhotosTimeline();
-                    } else {
-                        showToast('Photos sync is available in Tauri native client');
-                    }
-                } catch (e) {
-                    alert('Photos Sync Error: ' + e);
-                } finally {
-                    if (btn) btn.disabled = false;
-                    if (icon) icon.textContent = '🔄';
-                    if (label) label.textContent = 'Backup Camera Photos';
-                }
-            }
-
-            async function loadPhotosStats() {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const stats = await window.__TAURI_INTERNALS__.invoke('photos_get_stats');
-                        if (stats) {
-                            document.getElementById('stat-total-photos').textContent = stats.photo_count || 0;
-                            document.getElementById('stat-total-videos').textContent = stats.video_count || 0;
-                            document.getElementById('stat-total-favorites').textContent = stats.favorites_count || 0;
-                            const mb = ((stats.total_bytes || 0) / (1024 * 1024)).toFixed(1);
-                            document.getElementById('stat-total-storage').textContent = `${mb} MB`;
-                            document.getElementById('stat-last-sync').textContent = `Last Synced: Just now`;
-                        }
-                    }
-                } catch (e) {
-                    console.warn('Failed to load photos stats:', e);
-                }
-            }
-
-            async function loadPhotosTimeline() {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const groups = await window.__TAURI_INTERNALS__.invoke('photos_get_timeline');
-                        photosTimelineCache = groups || [];
-                        renderTimeline(photosTimelineCache);
-                    }
-                } catch (e) {
-                    console.warn('Failed to load photos timeline:', e);
-                }
-            }
-
-            function renderTimeline(groups) {
-                const emptyEl = document.getElementById('photos-timeline-empty');
-                const contEl = document.getElementById('photos-timeline-container');
-
-                if (!groups || groups.length === 0) {
-                    if (emptyEl) emptyEl.style.display = 'block';
-                    if (contEl) contEl.style.display = 'none';
-                    return;
-                }
-
-                if (emptyEl) emptyEl.style.display = 'none';
-                if (contEl) {
-                    contEl.style.display = 'block';
-                    contEl.innerHTML = '';
-
-                    groups.forEach(group => {
-                        const section = document.createElement('div');
-                        section.style.marginBottom = '2rem';
-
-                        const heading = document.createElement('div');
-                        heading.style.cssText = 'font-weight: 700; font-size: 1.1rem; color: #fff; margin-bottom: 0.85rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--card-border); padding-bottom: 0.4rem;';
-                        heading.innerHTML = `<span>📅 ${escapeHtml(group.display_title)}</span><span style="font-size: 0.8rem; color: var(--text-secondary); font-weight: normal;">${group.items.length} items</span>`;
-                        section.appendChild(heading);
-
-                        const grid = document.createElement('div');
-                        grid.style.cssText = 'display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.85rem;';
-
-                        group.items.forEach(item => {
-                            const card = renderPhotoCard(item);
-                            grid.appendChild(card);
-                        });
-
-                        section.appendChild(grid);
-                        contEl.appendChild(section);
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    await window.__TAURI_INTERNALS__.invoke('create_directory', { path: fullPath });
+                } else {
+                    await fetch('/api/mkdir', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ path: fullPath })
                     });
                 }
+                input.value = "";
+                showToast(`Created folder '${name}'`, "✓");
+                browseFolder(fullPath);
+            } catch (err) {
+                showToast(`Failed to create folder: ${err}`, "✕");
             }
+        }
 
-            function renderPhotoCard(item) {
-                const card = document.createElement('div');
-                card.style.cssText = 'background: rgba(18, 16, 32, 0.6); border: 1px solid var(--card-border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.2s, border-color 0.2s; position: relative; cursor: pointer;';
-                card.onmouseenter = () => { card.style.borderColor = 'rgba(139, 92, 246, 0.5)'; card.style.transform = 'translateY(-2px)'; };
-                card.onmouseleave = () => { card.style.borderColor = 'var(--card-border)'; card.style.transform = 'none'; };
+        function confirmFolderSelection() {
+            if (pickerCallback && pickerCurrentPath) {
+                pickerCallback(pickerCurrentPath);
+            }
+            closeFolderPickerModal();
+        }
 
-                // Thumbnail placeholder / icon
-                const thumb = document.createElement('div');
-                thumb.style.cssText = 'height: 120px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(139, 92, 246, 0.25)); display: flex; align-items: center; justify-content: center; font-size: 2.5rem; position: relative;';
-                thumb.textContent = (item.media_type === 'Video') ? '🎥' : '🖼️';
+        async function applyFolderSelection(newPath) {
+            if (!newPath) return;
+            addLogEntry('info', `Updating watched folder to: ${newPath}`);
+            try {
+                // If modal is open, update input
+                const input = document.getElementById('cfg-watch-dir');
+                if (input) input.value = newPath;
 
-                // Favorite button top right
-                const favBtn = document.createElement('button');
-                favBtn.style.cssText = 'position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.5); border-radius: 50%; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 0.85rem; border: none;';
-                favBtn.textContent = item.is_favorite ? '⭐' : '☆';
-                favBtn.title = item.is_favorite ? 'Unmark Favorite' : 'Mark Favorite';
-                favBtn.onclick = async (e) => {
-                    e.stopPropagation();
-                    await togglePhotoFavorite(item.id);
-                };
-                thumb.appendChild(favBtn);
-
-                // Details section
-                const info = document.createElement('div');
-                info.style.cssText = 'padding: 0.65rem 0.75rem; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.78rem;';
-
-                const nameEl = document.createElement('div');
-                nameEl.style.cssText = 'font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
-                nameEl.textContent = item.file_name;
-                info.appendChild(nameEl);
-
-                const metaEl = document.createElement('div');
-                metaEl.style.cssText = 'color: var(--text-secondary); display: flex; justify-content: space-between;';
-                const kb = Math.round(item.size_bytes / 1024);
-                const dateStr = item.date_taken ? item.date_taken.split('T')[0] : '';
-                metaEl.innerHTML = `<span>${dateStr}</span><span>${kb} KB</span>`;
-                info.appendChild(metaEl);
-
-                if (item.exif && item.exif.model) {
-                    const camEl = document.createElement('div');
-                    camEl.style.cssText = 'font-size: 0.72rem; color: #a78bfa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
-                    camEl.textContent = `📷 ${item.exif.model}`;
-                    info.appendChild(camEl);
+                // Also save directly if called from main dashboard
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const cfg = await window.__TAURI_INTERNALS__.invoke('get_config');
+                    cfg.watch_directory = newPath;
+                    await window.__TAURI_INTERNALS__.invoke('save_config', { config: cfg });
+                    showToast(`Watched folder updated to ${newPath}`, "✓");
+                    await pollStatus();
                 }
-
-                card.appendChild(thumb);
-                card.appendChild(info);
-                card.onclick = () => openPhotoDetails(item);
-                return card;
+            } catch (err) {
+                console.error("Apply folder selection error:", err);
             }
+        }
 
-            async function togglePhotoFavorite(itemId) {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const status = await window.__TAURI_INTERNALS__.invoke('photos_toggle_favorite', { itemId });
-                        showToast(status ? '⭐ Marked as Favorite' : 'Removed from Favorites');
-                        await loadPhotosStats();
-                        await loadPhotosTimeline();
+        function escapePath(p) {
+            return p.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        // ---------------------------------------------------------------------------
+        // Google Photos Equivalence Hub (Mobile & Desktop)
+        // ---------------------------------------------------------------------------
+        let currentPhotosConfig = null;
+        let photosTimelineCache = [];
+
+        async function openPhotosModal() {
+            document.getElementById('photos-modal').classList.add('open');
+            await loadPhotosConfig();
+            await loadPhotosStats();
+            await loadPhotosTimeline();
+            await loadPhotosAlbums();
+        }
+
+        function closePhotosModal() {
+            document.getElementById('photos-modal').classList.remove('open');
+        }
+
+        function switchPhotosTab(tabName) {
+            const tabs = ['timeline', 'albums', 'search', 'config'];
+            tabs.forEach(t => {
+                const el = document.getElementById(`photos-tab-${t}`);
+                const btn = document.getElementById(`tab-btn-photos-${t}`);
+                if (el) el.style.display = (t === tabName) ? 'block' : 'none';
+                if (btn) btn.classList.toggle('active', t === tabName);
+            });
+        }
+
+        function setAndroidDCIMPreset() {
+            const input = document.getElementById('photos-cfg-source');
+            if (input) input.value = '/storage/emulated/0/DCIM/Camera';
+            showToast('Set source path to Android DCIM/Camera');
+        }
+
+        async function loadPhotosConfig() {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    currentPhotosConfig = await window.__TAURI_INTERNALS__.invoke('photos_get_config');
+                    if (currentPhotosConfig) {
+                        document.getElementById('photos-cfg-source').value = currentPhotosConfig.source_folder || '';
+                        document.getElementById('photos-cfg-provider').value = currentPhotosConfig.destination_provider || 'google_drive';
+                        document.getElementById('photos-cfg-dest-folder').value = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
+                        document.getElementById('photos-cfg-strategy').value = currentPhotosConfig.strategy || 'YearMonth';
+
+                        document.getElementById('photos-active-provider').textContent = formatProviderName(currentPhotosConfig.destination_provider);
+                        document.getElementById('photos-active-folder').textContent = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
                     }
-                } catch (e) {
-                    console.warn('Failed to toggle favorite:', e);
                 }
+            } catch (e) {
+                console.warn('Failed to load photos config via Tauri:', e);
+            }
+        }
+
+        function formatProviderName(key) {
+            const map = {
+                'google_drive': 'Google Drive',
+                'onedrive': 'OneDrive',
+                'dropbox': 'Dropbox',
+                's3': 'Amazon S3',
+                'mega': 'MEGA Cloud',
+                'box': 'Box',
+                'webdav': 'WebDAV / Nextcloud',
+                'azure_blob': 'Azure Blob',
+                'local': 'Local Simulation'
+            };
+            return map[key] || key;
+        }
+
+        async function savePhotosConfiguration() {
+            const config = {
+                source_folder: document.getElementById('photos-cfg-source').value.trim(),
+                destination_provider: document.getElementById('photos-cfg-provider').value,
+                destination_folder: document.getElementById('photos-cfg-dest-folder').value.trim() || 'GooglePhotos_Backup',
+                strategy: document.getElementById('photos-cfg-strategy').value,
+                auto_sync: true,
+                sync_interval_mins: 60,
+                provider_settings: currentPhotosConfig ? currentPhotosConfig.provider_settings || {} : {}
+            };
+
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    await window.__TAURI_INTERNALS__.invoke('photos_save_config', { config });
+                    showToast('Photos backup configuration saved');
+                    await loadPhotosConfig();
+                }
+            } catch (e) {
+                alert('Failed to save photos config: ' + e);
+            }
+        }
+
+        async function resetPhotosConfigToDefaults() {
+            document.getElementById('photos-cfg-source').value = '/storage/emulated/0/DCIM/Camera';
+            document.getElementById('photos-cfg-provider').value = 'google_drive';
+            document.getElementById('photos-cfg-dest-folder').value = 'GooglePhotos_Backup';
+            document.getElementById('photos-cfg-strategy').value = 'YearMonth';
+        }
+
+        async function triggerPhotosSync() {
+            const btn = document.getElementById('btn-photos-sync-now');
+            const icon = document.getElementById('photos-sync-icon');
+            const label = document.getElementById('photos-sync-label');
+
+            if (btn) btn.disabled = true;
+            if (icon) icon.textContent = '⏳';
+            if (label) label.textContent = 'Syncing Photos...';
+
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const res = await window.__TAURI_INTERNALS__.invoke('photos_sync');
+                    showToast(`✅ Synced ${res.files_imported} new photos (${res.files_skipped_duplicates} duplicates skipped)`);
+                    await loadPhotosStats();
+                    await loadPhotosTimeline();
+                } else {
+                    showToast('Photos sync is available in Tauri native client');
+                }
+            } catch (e) {
+                alert('Photos Sync Error: ' + e);
+            } finally {
+                if (btn) btn.disabled = false;
+                if (icon) icon.textContent = '🔄';
+                if (label) label.textContent = 'Backup Camera Photos';
+            }
+        }
+
+        async function loadPhotosStats() {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const stats = await window.__TAURI_INTERNALS__.invoke('photos_get_stats');
+                    if (stats) {
+                        document.getElementById('stat-total-photos').textContent = stats.photo_count || 0;
+                        document.getElementById('stat-total-videos').textContent = stats.video_count || 0;
+                        document.getElementById('stat-total-favorites').textContent = stats.favorites_count || 0;
+                        const mb = ((stats.total_bytes || 0) / (1024 * 1024)).toFixed(1);
+                        document.getElementById('stat-total-storage').textContent = `${mb} MB`;
+                        document.getElementById('stat-last-sync').textContent = `Last Synced: Just now`;
+                    }
+                }
+            } catch (e) {
+                console.warn('Failed to load photos stats:', e);
+            }
+        }
+
+        async function loadPhotosTimeline() {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const groups = await window.__TAURI_INTERNALS__.invoke('photos_get_timeline');
+                    photosTimelineCache = groups || [];
+                    renderTimeline(photosTimelineCache);
+                }
+            } catch (e) {
+                console.warn('Failed to load photos timeline:', e);
+            }
+        }
+
+        function renderTimeline(groups) {
+            const emptyEl = document.getElementById('photos-timeline-empty');
+            const contEl = document.getElementById('photos-timeline-container');
+
+            if (!groups || groups.length === 0) {
+                if (emptyEl) emptyEl.style.display = 'block';
+                if (contEl) contEl.style.display = 'none';
+                return;
             }
 
-            async function loadPhotosAlbums() {
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const albums = await window.__TAURI_INTERNALS__.invoke('photos_get_albums');
-                        const badge = document.getElementById('photos-album-count');
-                        if (badge) badge.textContent = albums ? albums.length : 0;
+            if (emptyEl) emptyEl.style.display = 'none';
+            if (contEl) {
+                contEl.style.display = 'block';
+                contEl.innerHTML = '';
 
-                        const grid = document.getElementById('photos-albums-grid');
-                        if (grid) {
-                            grid.innerHTML = '';
-                            if (!albums || albums.length === 0) {
-                                grid.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 2rem 0; text-align: center;">No virtual albums created yet. Click "+ Create Album" to organize photos.</div>';
-                                return;
-                            }
+                groups.forEach(group => {
+                    const section = document.createElement('div');
+                    section.style.marginBottom = '2rem';
 
-                            albums.forEach(album => {
-                                const albCard = document.createElement('div');
-                                albCard.style.cssText = 'background: rgba(18, 16, 32, 0.6); border: 1px solid var(--card-border); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem;';
-                                albCard.innerHTML = `
+                    const heading = document.createElement('div');
+                    heading.style.cssText = 'font-weight: 700; font-size: 1.1rem; color: #fff; margin-bottom: 0.85rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--card-border); padding-bottom: 0.4rem;';
+                    heading.innerHTML = `<span>📅 ${escapeHtml(group.display_title)}</span><span style="font-size: 0.8rem; color: var(--text-secondary); font-weight: normal;">${group.items.length} items</span>`;
+                    section.appendChild(heading);
+
+                    const grid = document.createElement('div');
+                    grid.style.cssText = 'display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.85rem;';
+
+                    group.items.forEach(item => {
+                        const card = renderPhotoCard(item);
+                        grid.appendChild(card);
+                    });
+
+                    section.appendChild(grid);
+                    contEl.appendChild(section);
+                });
+            }
+        }
+
+        function renderPhotoCard(item) {
+            const card = document.createElement('div');
+            card.style.cssText = 'background: rgba(18, 16, 32, 0.6); border: 1px solid var(--card-border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.2s, border-color 0.2s; position: relative; cursor: pointer;';
+            card.onmouseenter = () => { card.style.borderColor = 'rgba(139, 92, 246, 0.5)'; card.style.transform = 'translateY(-2px)'; };
+            card.onmouseleave = () => { card.style.borderColor = 'var(--card-border)'; card.style.transform = 'none'; };
+
+            // Thumbnail placeholder / icon
+            const thumb = document.createElement('div');
+            thumb.style.cssText = 'height: 120px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(139, 92, 246, 0.25)); display: flex; align-items: center; justify-content: center; font-size: 2.5rem; position: relative;';
+            thumb.textContent = (item.media_type === 'Video') ? '🎥' : '🖼️';
+
+            // Favorite button top right
+            const favBtn = document.createElement('button');
+            favBtn.style.cssText = 'position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.5); border-radius: 50%; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 0.85rem; border: none;';
+            favBtn.textContent = item.is_favorite ? '⭐' : '☆';
+            favBtn.title = item.is_favorite ? 'Unmark Favorite' : 'Mark Favorite';
+            favBtn.onclick = async (e) => {
+                e.stopPropagation();
+                await togglePhotoFavorite(item.id);
+            };
+            thumb.appendChild(favBtn);
+
+            // Details section
+            const info = document.createElement('div');
+            info.style.cssText = 'padding: 0.65rem 0.75rem; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.78rem;';
+
+            const nameEl = document.createElement('div');
+            nameEl.style.cssText = 'font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+            nameEl.textContent = item.file_name;
+            info.appendChild(nameEl);
+
+            const metaEl = document.createElement('div');
+            metaEl.style.cssText = 'color: var(--text-secondary); display: flex; justify-content: space-between;';
+            const kb = Math.round(item.size_bytes / 1024);
+            const dateStr = item.date_taken ? item.date_taken.split('T')[0] : '';
+            metaEl.innerHTML = `<span>${dateStr}</span><span>${kb} KB</span>`;
+            info.appendChild(metaEl);
+
+            if (item.exif && item.exif.model) {
+                const camEl = document.createElement('div');
+                camEl.style.cssText = 'font-size: 0.72rem; color: #a78bfa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+                camEl.textContent = `📷 ${item.exif.model}`;
+                info.appendChild(camEl);
+            }
+
+            card.appendChild(thumb);
+            card.appendChild(info);
+            card.onclick = () => openPhotoDetails(item);
+            return card;
+        }
+
+        async function togglePhotoFavorite(itemId) {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const status = await window.__TAURI_INTERNALS__.invoke('photos_toggle_favorite', { itemId });
+                    showToast(status ? '⭐ Marked as Favorite' : 'Removed from Favorites');
+                    await loadPhotosStats();
+                    await loadPhotosTimeline();
+                }
+            } catch (e) {
+                console.warn('Failed to toggle favorite:', e);
+            }
+        }
+
+        async function loadPhotosAlbums() {
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const albums = await window.__TAURI_INTERNALS__.invoke('photos_get_albums');
+                    const badge = document.getElementById('photos-album-count');
+                    if (badge) badge.textContent = albums ? albums.length : 0;
+
+                    const grid = document.getElementById('photos-albums-grid');
+                    if (grid) {
+                        grid.innerHTML = '';
+                        if (!albums || albums.length === 0) {
+                            grid.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 2rem 0; text-align: center;">No virtual albums created yet. Click "+ Create Album" to organize photos.</div>';
+                            return;
+                        }
+
+                        albums.forEach(album => {
+                            const albCard = document.createElement('div');
+                            albCard.style.cssText = 'background: rgba(18, 16, 32, 0.6); border: 1px solid var(--card-border); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem;';
+                            albCard.innerHTML = `
                                 <div style="font-size: 2rem; margin-bottom: 0.25rem;">📁</div>
                                 <div style="font-weight: 700; color: #fff;">${escapeHtml(album.name)}</div>
                                 <div style="font-size: 0.8rem; color: var(--text-secondary);">${escapeHtml(album.description || 'No description')}</div>
                                 <div style="font-size: 0.75rem; color: var(--accent-teal); margin-top: auto;">${album.item_ids ? album.item_ids.length : 0} photos</div>
                             `;
-                                grid.appendChild(albCard);
-                            });
-                        }
-                    }
-                } catch (e) {
-                    console.warn('Failed to load photos albums:', e);
-                }
-            }
-
-            async function promptCreateAlbum() {
-                const name = prompt("Enter album name (e.g. 'Vacation 2024'):");
-                if (!name || !name.trim()) return;
-                const description = prompt("Optional album description:") || null;
-
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        await window.__TAURI_INTERNALS__.invoke('photos_create_album', { name: name.trim(), description });
-                        showToast(`Album '${name}' created!`);
-                        await loadPhotosAlbums();
-                    }
-                } catch (e) {
-                    alert('Failed to create album: ' + e);
-                }
-            }
-
-            async function executePhotosSearch() {
-                const query = document.getElementById('photos-search-query').value.trim() || null;
-                const camera = document.getElementById('photos-search-camera').value.trim() || null;
-                const favoriteOnly = document.getElementById('photos-search-fav-only').checked;
-                const startDate = document.getElementById('photos-search-start').value || null;
-                const endDate = document.getElementById('photos-search-end').value || null;
-
-                const resContainer = document.getElementById('photos-search-results');
-                resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1;">Searching...</div>';
-
-                try {
-                    if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                        const results = await window.__TAURI_INTERNALS__.invoke('photos_search', {
-                            query,
-                            camera,
-                            favoriteOnly,
-                            startDate,
-                            endDate
-                        });
-
-                        resContainer.innerHTML = '';
-                        if (!results || results.length === 0) {
-                            resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 1.5rem 0; text-align: center;">No photos matching your criteria.</div>';
-                            return;
-                        }
-
-                        results.forEach(item => {
-                            resContainer.appendChild(renderPhotoCard(item));
+                            grid.appendChild(albCard);
                         });
                     }
-                } catch (e) {
-                    resContainer.innerHTML = `<div style="color: var(--accent-rose); grid-column: 1 / -1;">Search error: ${escapeHtml(e)}</div>`;
                 }
+            } catch (e) {
+                console.warn('Failed to load photos albums:', e);
             }
+        }
 
-            function openPhotoDetails(item) {
-                document.getElementById('detail-photo-title').textContent = item.file_name;
-                const body = document.getElementById('detail-photo-body');
+        async function promptCreateAlbum() {
+            const name = prompt("Enter album name (e.g. 'Vacation 2024'):");
+            if (!name || !name.trim()) return;
+            const description = prompt("Optional album description:") || null;
 
-                const exif = item.exif || {};
-                const loc = exif.location ? `${exif.location.latitude.toFixed(4)}, ${exif.location.longitude.toFixed(4)}` : 'None';
-                const mapsLink = exif.location ? `<a href="https://maps.google.com/?q=${exif.location.latitude},${exif.location.longitude}" target="_blank" style="color: #38bdf8; text-decoration: underline; margin-left: 0.5rem;">View on Map ↗</a>` : '';
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    await window.__TAURI_INTERNALS__.invoke('photos_create_album', { name: name.trim(), description });
+                    showToast(`Album '${name}' created!`);
+                    await loadPhotosAlbums();
+                }
+            } catch (e) {
+                alert('Failed to create album: ' + e);
+            }
+        }
 
-                body.innerHTML = `
+        async function executePhotosSearch() {
+            const query = document.getElementById('photos-search-query').value.trim() || null;
+            const camera = document.getElementById('photos-search-camera').value.trim() || null;
+            const favoriteOnly = document.getElementById('photos-search-fav-only').checked;
+            const startDate = document.getElementById('photos-search-start').value || null;
+            const endDate = document.getElementById('photos-search-end').value || null;
+
+            const resContainer = document.getElementById('photos-search-results');
+            resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1;">Searching...</div>';
+
+            try {
+                if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+                    const results = await window.__TAURI_INTERNALS__.invoke('photos_search', {
+                        query,
+                        camera,
+                        favoriteOnly,
+                        startDate,
+                        endDate
+                    });
+
+                    resContainer.innerHTML = '';
+                    if (!results || results.length === 0) {
+                        resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 1.5rem 0; text-align: center;">No photos matching your criteria.</div>';
+                        return;
+                    }
+
+                    results.forEach(item => {
+                        resContainer.appendChild(renderPhotoCard(item));
+                    });
+                }
+            } catch (e) {
+                resContainer.innerHTML = `<div style="color: var(--accent-rose); grid-column: 1 / -1;">Search error: ${escapeHtml(e)}</div>`;
+            }
+        }
+
+        function openPhotoDetails(item) {
+            document.getElementById('detail-photo-title').textContent = item.file_name;
+            const body = document.getElementById('detail-photo-body');
+
+            const exif = item.exif || {};
+            const loc = exif.location ? `${exif.location.latitude.toFixed(4)}, ${exif.location.longitude.toFixed(4)}` : 'None';
+            const mapsLink = exif.location ? `<a href="https://maps.google.com/?q=${exif.location.latitude},${exif.location.longitude}" target="_blank" style="color: #38bdf8; text-decoration: underline; margin-left: 0.5rem;">View on Map ↗</a>` : '';
+
+            body.innerHTML = `
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; font-size: 0.85rem; margin-bottom: 1rem;">
                     <div><span style="color: var(--text-secondary);">Type:</span> <strong>${escapeHtml(item.media_type)} (${escapeHtml(item.mime_type)})</strong></div>
                     <div><span style="color: var(--text-secondary);">Size:</span> <strong>${(item.size_bytes / 1024).toFixed(1)} KB</strong></div>
@@ -4056,28 +4094,28 @@
                 </div>
             `;
 
-                document.getElementById('photo-detail-modal').classList.add('open');
-            }
+            document.getElementById('photo-detail-modal').classList.add('open');
+        }
 
-            function closePhotoDetailModal() {
-                document.getElementById('photo-detail-modal').classList.remove('open');
-            }
+        function closePhotoDetailModal() {
+            document.getElementById('photo-detail-modal').classList.remove('open');
+        }
 
-            // ---------------------------------------------------------------------------
-            // Initial Loading and Scheduling
-            // ---------------------------------------------------------------------------
-            (async function init() {
-                addLogEntry('info', "UI Client initialized. Connecting to Rust UI server...");
+        // ---------------------------------------------------------------------------
+        // Initial Loading and Scheduling
+        // ---------------------------------------------------------------------------
+        (async function init() {
+            addLogEntry('info', "UI Client initialized. Connecting to Rust UI server...");
+            await pollStatus();
+            await pollConflicts();
+            initEventSource();
+
+            // Poll status and conflicts every 2 seconds
+            setInterval(async () => {
                 await pollStatus();
                 await pollConflicts();
-                initEventSource();
-
-                // Poll status and conflicts every 2 seconds
-                setInterval(async () => {
-                    await pollStatus();
-                    await pollConflicts();
-                }, 2000);
-            })();
+            }, 2000);
+        })();
     </script>
 </body>
 

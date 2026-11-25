@@ -1643,62 +1643,101 @@
                 // Render Backends
                 const backendsList = document.getElementById('backends-list');
                 backendsList.innerHTML = '';
-                
-                const allProviders = [
-                    'Google Drive', 'Dropbox', 'OneDrive', 'WebDAV', 'S3', 'SFTP', 'Nextcloud', 
-                    'Box', 'MEGA', 'Azure Blob', 'Google Cloud Storage', 'Backblaze B2', 'pCloud', 'IPFS',
-                    'FTP', 'FTPS', 'HTTP', 'SMB'
-                ];
-                const displayProviders = Array.from(new Set([...allProviders, ...(data.active_backends || [])]));
+
+                function cleanBackendName(name) {
+                    if (!name) return '';
+                    const m = String(name).match(/^Encrypted\((.*)\)$/);
+                    return m ? m[1] : String(name);
+                }
+
+                function normalizeProviderName(name) {
+                    const clean = cleanBackendName(name).trim();
+                    const lower = clean.toLowerCase();
+                    const map = {
+                        'gcs': 'Google Cloud Storage',
+                        'google cloud storage': 'Google Cloud Storage',
+                        'b2': 'Backblaze B2',
+                        'backblaze b2': 'Backblaze B2',
+                        'google_drive': 'Google Drive',
+                        'googledrive': 'Google Drive',
+                        'google drive': 'Google Drive',
+                        'dropbox': 'Dropbox',
+                        'onedrive': 'OneDrive',
+                        'webdav': 'WebDAV',
+                        's3': 'S3',
+                        'sftp': 'SFTP',
+                        'ftp': 'FTP',
+                        'ftps': 'FTPS',
+                        'nextcloud': 'Nextcloud',
+                        'box': 'Box',
+                        'mega': 'MEGA',
+                        'azure blob': 'Azure Blob',
+                        'azure_blob': 'Azure Blob',
+                        'pcloud': 'pCloud',
+                        'ipfs': 'IPFS',
+                        'http': 'HTTP',
+                        'smb': 'SMB'
+                    };
+                    return map[lower] || clean;
+                }
+
+                const activeList = data.active_backends || [];
+                const rendered = new Set();
                 let simulatedCount = 0;
                 let simulatedNames = [];
 
-                displayProviders.forEach(prov => {
-                    const isActive = data.active_backends && data.active_backends.some(b => b.toLowerCase() === prov.toLowerCase());
-                    if (!isActive) return;
-                    
-                    const isFailed = data.failed_backends && data.failed_backends.includes(prov);
-                    const isSimulated = !isFailed && data.simulated_backends && data.simulated_backends.includes(prov);
+                activeList.forEach(rawProv => {
+                    const displayName = normalizeProviderName(rawProv);
+                    const cleanKey = displayName.toLowerCase();
+                    if (rendered.has(cleanKey)) return;
+                    rendered.add(cleanKey);
+
+                    const isFailed = data.failed_backends && data.failed_backends.some(b => normalizeProviderName(b).toLowerCase() === cleanKey);
+                    const isSimulated = !isFailed && data.simulated_backends && data.simulated_backends.some(b => normalizeProviderName(b).toLowerCase() === cleanKey);
 
                     if (isSimulated) {
                         simulatedCount++;
-                        simulatedNames.push(prov);
-                    }
-                    
-                    if (isFailed && isActive) {
-                        if (!loggedFailedBackends.has(prov)) {
-                            addLogEntry('error', `Connection error: ${prov} backend has invalid or placeholder credentials (refresh token needs updating).`);
-                            loggedFailedBackends.add(prov);
-                        }
-                    } else {
-                        loggedFailedBackends.delete(prov);
+                        simulatedNames.push(displayName);
                     }
 
-                    const isSyncingThis = activeSyncingBackend === prov;
+                    if (isFailed) {
+                        if (!loggedFailedBackends.has(displayName)) {
+                            addLogEntry('error', `Connection error: ${displayName} backend has invalid or placeholder credentials (refresh token needs updating).`);
+                            loggedFailedBackends.add(displayName);
+                        }
+                    } else {
+                        loggedFailedBackends.delete(displayName);
+                    }
+
+                    const isSyncingThis = activeSyncingBackend && normalizeProviderName(activeSyncingBackend).toLowerCase() === cleanKey;
                     const pill = document.createElement('div');
                     let statusClass = 'active';
                     let badgeLabel = 'Live Cloud';
-                    let titleText = `${prov}: Connected to live cloud storage`;
+                    let titleText = `${displayName}: Connected to live storage`;
 
                     if (isFailed) {
                         statusClass = 'failed';
                         badgeLabel = 'Failed';
-                        titleText = `${prov}: Connection failed`;
+                        titleText = `${displayName}: Connection failed`;
                     } else if (isSimulated) {
                         statusClass = 'simulated';
                         badgeLabel = 'Simulated';
-                        titleText = `${prov}: Operating in local directory simulation (credentials unverified or fallback triggered)`;
+                        titleText = `${displayName}: Operating in local directory simulation (credentials unverified or fallback triggered)`;
                     }
 
                     pill.className = `backend-pill ${statusClass} ${isSyncingThis ? 'syncing-now' : ''}`;
                     pill.title = titleText;
                     pill.innerHTML = `
                         <span class="backend-indicator"></span>
-                        <span style="font-weight: 500;">${prov}</span>
+                        <span style="font-weight: 500;">${displayName}</span>
                         <span class="backend-badge">${badgeLabel}</span>
                     `;
                     backendsList.appendChild(pill);
                 });
+
+                if (backendsList.children.length === 0) {
+                    backendsList.innerHTML = '<div style="color: var(--text-secondary); font-style: italic; padding: 0.25rem 0;">No storage backends currently active. Enable providers in Settings.</div>';
+                }
 
                 const simNotice = document.getElementById('simulated-notice');
                 const simNoticeText = document.getElementById('simulated-notice-text');
@@ -2171,6 +2210,46 @@
                     { key: "username", label: "Username / Email", type: "text" },
                     { key: "password", label: "Password", type: "password", mono: true },
                     { key: "endpoint", label: "API Endpoint (e.g. api.pcloud.com)", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "ftp_credentials",
+                name: "FTP / FTPS (RFC 959 / 4217)",
+                icon: "🌐",
+                color: "#10B981",
+                fields: [
+                    { key: "host", label: "FTP Host Address", type: "text", mono: true },
+                    { key: "port", label: "Port (default 21)", type: "number", placeholder: "21" },
+                    { key: "username", label: "FTP Username", type: "text" },
+                    { key: "password", label: "FTP Password", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder (e.g. files)", type: "text", placeholder: "files", common: true }
+                ]
+            },
+            {
+                id: "http_credentials",
+                name: "HTTP / HTTPS Directory Server",
+                icon: "🔗",
+                color: "#38BDF8",
+                fields: [
+                    { key: "url", label: "Base HTTP/HTTPS URL", type: "text", placeholder: "https://files.example.com/pub", mono: true },
+                    { key: "username", label: "Basic Auth Username (optional)", type: "text" },
+                    { key: "password", label: "Basic Auth Password (optional)", type: "password", mono: true },
+                    { key: "bearer_token", label: "Bearer Token (optional)", type: "password", mono: true },
+                    { key: "destination_folder", label: "Remote Subpath", type: "text", common: true }
+                ]
+            },
+            {
+                id: "smb_credentials",
+                name: "SMB / CIFS Network Share",
+                icon: "🖥️",
+                color: "#A855F7",
+                fields: [
+                    { key: "server", label: "SMB Server / NAS Hostname", type: "text", placeholder: "192.168.1.50 or nas.local", mono: true },
+                    { key: "share", label: "Share Name", type: "text", placeholder: "backups", mono: true },
+                    { key: "username", label: "SMB Username (optional)", type: "text" },
+                    { key: "password", label: "SMB Password (optional)", type: "password", mono: true },
+                    { key: "workgroup", label: "Workgroup / Domain (optional)", type: "text", placeholder: "WORKGROUP" },
                     { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
                 ]
             }

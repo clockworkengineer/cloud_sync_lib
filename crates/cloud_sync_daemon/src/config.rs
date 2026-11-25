@@ -482,4 +482,32 @@ mod tests {
         let creds = cfg.enabled_credentials();
         assert!(creds.is_empty() || !creds.is_empty());
     }
+
+    #[tokio::test]
+    async fn test_ftp_credentials_parsing_and_enabled() {
+        let toml_str = r#"
+            watch_directory = "./watched_folder"
+            google_drive_root = "./cloud_simulation/google_drive"
+            dropbox_root = "./cloud_simulation/dropbox"
+            onedrive_root = "./cloud_simulation/onedrive"
+            webdav_root = "./cloud_simulation/webdav"
+            s3_root = "./cloud_simulation/s3"
+            sftp_root = "./cloud_simulation/sftp"
+            nextcloud_root = "./cloud_simulation/nextcloud"
+
+            [ftp_credentials]
+            host = "192.168.1.152"
+            username = "robt"
+            password = "Sam_Vimes2064"
+            destination_folder = "files"
+            enabled = true
+        "#;
+        let config: AppConfig = toml::from_str(toml_str).unwrap();
+        assert!(config.ftp_credentials.is_some());
+        let enabled = config.enabled_credentials();
+        let ftp_entry = enabled
+            .iter()
+            .find(|(c, _)| matches!(c, cloud_sync_lib::BackendCredentials::FTP(_)));
+        assert!(ftp_entry.is_some(), "FTP must be in enabled_credentials");
+    }
 }
