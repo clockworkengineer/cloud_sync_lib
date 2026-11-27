@@ -1799,8 +1799,17 @@
                                 <option value="s3">Amazon S3 / S3-Compatible</option>
                                 <option value="mega">MEGA Cloud</option>
                                 <option value="box">Box</option>
-                                <option value="webdav">WebDAV / Nextcloud</option>
+                                <option value="webdav">WebDAV</option>
+                                <option value="nextcloud">Nextcloud</option>
                                 <option value="azure_blob">Azure Blob Storage</option>
+                                <option value="gcs">Google Cloud Storage (GCS)</option>
+                                <option value="b2">Backblaze B2</option>
+                                <option value="pcloud">pCloud</option>
+                                <option value="ipfs">IPFS Pinning Service (Pinata)</option>
+                                <option value="ftp">FTP / FTPS</option>
+                                <option value="http">HTTP / HTTPS Server</option>
+                                <option value="smb">SMB / CIFS Share</option>
+                                <option value="sftp">SFTP / SSH</option>
                                 <option value="local">Local Simulation Folder</option>
                             </select>
                             <div class="form-help">Any backend configured in CloudSync can be your Google Photos cloud
@@ -2774,6 +2783,30 @@
                     { key: "workgroup", label: "Workgroup / Domain (optional)", type: "text", placeholder: "WORKGROUP" },
                     { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
                 ]
+            },
+            {
+                id: "gcs_credentials",
+                name: "Google Cloud Storage (GCS)",
+                icon: "⚡",
+                color: "#4285F4",
+                fields: [
+                    { key: "bucket", label: "Bucket Name", type: "text", mono: true },
+                    { key: "service_account_key_path", label: "Service Account JSON Key File Path", type: "text", mono: true },
+                    { key: "endpoint", label: "Custom Endpoint URL (optional, emulator/mock)", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Root Folder", type: "text", common: true }
+                ]
+            },
+            {
+                id: "ipfs_credentials",
+                name: "IPFS Pinning Service (Pinata / IPFS)",
+                icon: "🪐",
+                color: "#65C2CB",
+                fields: [
+                    { key: "jwt_token", label: "JWT Bearer Token / API Secret", type: "password", mono: true },
+                    { key: "endpoint", label: "Pinning API Endpoint (default: https://api.pinata.cloud)", type: "text", mono: true },
+                    { key: "gateway_url", label: "Gateway URL (default: https://gateway.pinata.cloud/ipfs/)", type: "text", mono: true },
+                    { key: "destination_folder", label: "Remote Tag / Subpath", type: "text", common: true }
+                ]
             }
         ];
 
@@ -3257,8 +3290,9 @@
                         compareChecksums: checksum
                     });
                 } else {
-                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Integrity verification is available when connected to the local daemon or running inside the desktop app.</p>`;
-                    return;
+                    const resp = await fetch('/api/verify');
+                    if (!resp.ok) throw new Error(await resp.text() || 'Verification failed');
+                    data = await resp.json();
                 }
 
                 if (!Array.isArray(data) || data.length === 0) {
@@ -3321,8 +3355,9 @@
                         remotePath: subpath || null
                     });
                 } else {
-                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Dedupe scanner is available in desktop and mobile app modes.</p>`;
-                    return;
+                    const resp = await fetch('/api/dedupe');
+                    if (!resp.ok) throw new Error(await resp.text() || 'Deduplication scan failed');
+                    data = await resp.json();
                 }
 
                 if (!Array.isArray(data) || data.length === 0) {
@@ -3380,8 +3415,12 @@
                         window.__TAURI_INTERNALS__.invoke('get_remote_tree', { remotePath: subpath || null, maxDepth: 5 })
                     ]);
                 } else {
-                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Analytics is available in desktop and mobile app modes.</p>`;
-                    return;
+                    const [sResp, tResp] = await Promise.all([
+                        fetch('/api/analytics'),
+                        fetch('/api/tree')
+                    ]);
+                    if (sResp.ok) statsData = await sResp.json();
+                    if (tResp.ok) treeData = await tResp.json();
                 }
 
                 let html = "";
@@ -3432,8 +3471,9 @@
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
                     data = await window.__TAURI_INTERNALS__.invoke('preview_sync');
                 } else {
-                    resEl.innerHTML = `<p style="color: var(--accent-amber);">Sync preview is available in desktop and mobile app modes.</p>`;
-                    return;
+                    const resp = await fetch('/api/sync/plan');
+                    if (!resp.ok) throw new Error(await resp.text() || 'Sync preview failed');
+                    data = await resp.json();
                 }
 
                 if (!Array.isArray(data) || data.length === 0) {
@@ -3553,8 +3593,20 @@
                         deleteExtraneous: delExtra
                     });
                 } else {
-                    resEl.innerHTML = `<div style="color: var(--accent-amber);">Direct Cloud-to-Cloud transfer requires Tauri IPC or daemon control connection.</div>`;
-                    return;
+                    const resp = await fetch('/api/transfer', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            source_backend: src,
+                            dest_backend: dst,
+                            delete_extraneous: delExtra
+                        })
+                    });
+                    if (!resp.ok) {
+                        const errData = await resp.json().catch(() => null);
+                        throw new Error((errData && errData.error) || 'Cloud-to-Cloud transfer failed');
+                    }
+                    rep = await resp.json();
                 }
 
                 let html = `<div style="background: rgba(0,0,0,0.3); padding: 1rem; border-radius: 8px; border: 1px solid var(--card-border);">`;
@@ -3729,6 +3781,19 @@
                     await window.__TAURI_INTERNALS__.invoke('save_config', { config: cfg });
                     showToast(`Watched folder updated to ${newPath}`, "✓");
                     await pollStatus();
+                } else {
+                    const resp = await fetch('/api/config');
+                    if (resp.ok) {
+                        const cfg = await resp.json();
+                        cfg.watch_directory = newPath;
+                        await fetch('/api/config', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(cfg)
+                        });
+                        showToast(`Watched folder updated to ${newPath}`, "✓");
+                        await pollStatus();
+                    }
                 }
             } catch (err) {
                 console.error("Apply folder selection error:", err);
@@ -3781,18 +3846,22 @@
             try {
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
                     currentPhotosConfig = await window.__TAURI_INTERNALS__.invoke('photos_get_config');
-                    if (currentPhotosConfig) {
-                        document.getElementById('photos-cfg-source').value = currentPhotosConfig.source_folder || '';
-                        document.getElementById('photos-cfg-provider').value = currentPhotosConfig.destination_provider || 'google_drive';
-                        document.getElementById('photos-cfg-dest-folder').value = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
-                        document.getElementById('photos-cfg-strategy').value = currentPhotosConfig.strategy || 'YearMonth';
+                } else {
+                    const resp = await fetch('/api/photos/config');
+                    if (resp.ok) currentPhotosConfig = await resp.json();
+                }
 
-                        document.getElementById('photos-active-provider').textContent = formatProviderName(currentPhotosConfig.destination_provider);
-                        document.getElementById('photos-active-folder').textContent = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
-                    }
+                if (currentPhotosConfig) {
+                    document.getElementById('photos-cfg-source').value = currentPhotosConfig.source_folder || '';
+                    document.getElementById('photos-cfg-provider').value = currentPhotosConfig.destination_provider || 'google_drive';
+                    document.getElementById('photos-cfg-dest-folder').value = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
+                    document.getElementById('photos-cfg-strategy').value = currentPhotosConfig.strategy || 'YearMonth';
+
+                    document.getElementById('photos-active-provider').textContent = formatProviderName(currentPhotosConfig.destination_provider);
+                    document.getElementById('photos-active-folder').textContent = currentPhotosConfig.destination_folder || 'GooglePhotos_Backup';
                 }
             } catch (e) {
-                console.warn('Failed to load photos config via Tauri:', e);
+                console.warn('Failed to load photos config:', e);
             }
         }
 
@@ -3802,10 +3871,19 @@
                 'onedrive': 'OneDrive',
                 'dropbox': 'Dropbox',
                 's3': 'Amazon S3',
-                'mega': 'MEGA Cloud',
+                'sftp': 'SFTP / SSH',
+                'nextcloud': 'Nextcloud',
                 'box': 'Box',
-                'webdav': 'WebDAV / Nextcloud',
-                'azure_blob': 'Azure Blob',
+                'mega': 'MEGA Cloud',
+                'azure_blob': 'Azure Blob Storage',
+                'gcs': 'Google Cloud Storage',
+                'b2': 'Backblaze B2',
+                'pcloud': 'pCloud',
+                'ipfs': 'IPFS (Pinata)',
+                'ftp': 'FTP / FTPS',
+                'http': 'HTTP / WebDAV',
+                'smb': 'SMB / CIFS (Samba)',
+                'webdav': 'Generic WebDAV',
                 'local': 'Local Simulation'
             };
             return map[key] || key;
@@ -3825,9 +3903,16 @@
             try {
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
                     await window.__TAURI_INTERNALS__.invoke('photos_save_config', { config });
-                    showToast('Photos backup configuration saved');
-                    await loadPhotosConfig();
+                } else {
+                    const resp = await fetch('/api/photos/config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(config)
+                    });
+                    if (!resp.ok) throw new Error(await resp.text() || 'Failed to save photos config');
                 }
+                showToast('Photos backup configuration saved');
+                await loadPhotosConfig();
             } catch (e) {
                 alert('Failed to save photos config: ' + e);
             }
@@ -3850,14 +3935,17 @@
             if (label) label.textContent = 'Syncing Photos...';
 
             try {
+                let res;
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    const res = await window.__TAURI_INTERNALS__.invoke('photos_sync');
-                    showToast(`✅ Synced ${res.files_imported} new photos (${res.files_skipped_duplicates} duplicates skipped)`);
-                    await loadPhotosStats();
-                    await loadPhotosTimeline();
+                    res = await window.__TAURI_INTERNALS__.invoke('photos_sync');
                 } else {
-                    showToast('Photos sync is available in Tauri native client');
+                    const resp = await fetch('/api/photos/sync', { method: 'POST' });
+                    if (!resp.ok) throw new Error(await resp.text() || 'Photos sync failed');
+                    res = await resp.json();
                 }
+                showToast(`✅ Synced ${res.files_imported || 0} new photos (${res.files_skipped_duplicates || 0} duplicates skipped)`);
+                await loadPhotosStats();
+                await loadPhotosTimeline();
             } catch (e) {
                 alert('Photos Sync Error: ' + e);
             } finally {
@@ -3869,16 +3957,20 @@
 
         async function loadPhotosStats() {
             try {
+                let stats;
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    const stats = await window.__TAURI_INTERNALS__.invoke('photos_get_stats');
-                    if (stats) {
-                        document.getElementById('stat-total-photos').textContent = stats.photo_count || 0;
-                        document.getElementById('stat-total-videos').textContent = stats.video_count || 0;
-                        document.getElementById('stat-total-favorites').textContent = stats.favorites_count || 0;
-                        const mb = ((stats.total_bytes || 0) / (1024 * 1024)).toFixed(1);
-                        document.getElementById('stat-total-storage').textContent = `${mb} MB`;
-                        document.getElementById('stat-last-sync').textContent = `Last Synced: Just now`;
-                    }
+                    stats = await window.__TAURI_INTERNALS__.invoke('photos_get_stats');
+                } else {
+                    const resp = await fetch('/api/photos/stats');
+                    if (resp.ok) stats = await resp.json();
+                }
+                if (stats) {
+                    document.getElementById('stat-total-photos').textContent = stats.photo_count ?? stats.total_photos ?? 0;
+                    document.getElementById('stat-total-videos').textContent = stats.video_count ?? stats.total_videos ?? 0;
+                    document.getElementById('stat-total-favorites').textContent = stats.favorites_count ?? stats.total_favorites ?? 0;
+                    const mb = (((stats.total_bytes ?? stats.total_size_bytes ?? 0)) / (1024 * 1024)).toFixed(1);
+                    document.getElementById('stat-total-storage').textContent = `${mb} MB`;
+                    document.getElementById('stat-last-sync').textContent = stats.last_synced ? `Last Synced: ${stats.last_synced}` : `Last Synced: Just now`;
                 }
             } catch (e) {
                 console.warn('Failed to load photos stats:', e);
@@ -3887,11 +3979,15 @@
 
         async function loadPhotosTimeline() {
             try {
+                let groups;
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    const groups = await window.__TAURI_INTERNALS__.invoke('photos_get_timeline');
-                    photosTimelineCache = groups || [];
-                    renderTimeline(photosTimelineCache);
+                    groups = await window.__TAURI_INTERNALS__.invoke('photos_get_timeline');
+                } else {
+                    const resp = await fetch('/api/photos/timeline');
+                    if (resp.ok) groups = await resp.json();
                 }
+                photosTimelineCache = groups || [];
+                renderTimeline(photosTimelineCache);
             } catch (e) {
                 console.warn('Failed to load photos timeline:', e);
             }
@@ -3988,12 +4084,23 @@
 
         async function togglePhotoFavorite(itemId) {
             try {
+                let status;
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    const status = await window.__TAURI_INTERNALS__.invoke('photos_toggle_favorite', { itemId });
-                    showToast(status ? '⭐ Marked as Favorite' : 'Removed from Favorites');
-                    await loadPhotosStats();
-                    await loadPhotosTimeline();
+                    status = await window.__TAURI_INTERNALS__.invoke('photos_toggle_favorite', { itemId });
+                } else {
+                    const resp = await fetch('/api/photos/favorite', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ item_id: itemId })
+                    });
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        status = data.favorite;
+                    }
                 }
+                showToast(status ? '⭐ Marked as Favorite' : 'Removed from Favorites');
+                await loadPhotosStats();
+                await loadPhotosTimeline();
             } catch (e) {
                 console.warn('Failed to toggle favorite:', e);
             }
@@ -4001,31 +4108,36 @@
 
         async function loadPhotosAlbums() {
             try {
+                let albums;
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    const albums = await window.__TAURI_INTERNALS__.invoke('photos_get_albums');
-                    const badge = document.getElementById('photos-album-count');
-                    if (badge) badge.textContent = albums ? albums.length : 0;
+                    albums = await window.__TAURI_INTERNALS__.invoke('photos_get_albums');
+                } else {
+                    const resp = await fetch('/api/photos/albums');
+                    if (resp.ok) albums = await resp.json();
+                }
 
-                    const grid = document.getElementById('photos-albums-grid');
-                    if (grid) {
-                        grid.innerHTML = '';
-                        if (!albums || albums.length === 0) {
-                            grid.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 2rem 0; text-align: center;">No virtual albums created yet. Click "+ Create Album" to organize photos.</div>';
-                            return;
-                        }
+                const badge = document.getElementById('photos-album-count');
+                if (badge) badge.textContent = albums ? albums.length : 0;
 
-                        albums.forEach(album => {
-                            const albCard = document.createElement('div');
-                            albCard.style.cssText = 'background: rgba(18, 16, 32, 0.6); border: 1px solid var(--card-border); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem;';
-                            albCard.innerHTML = `
-                                <div style="font-size: 2rem; margin-bottom: 0.25rem;">📁</div>
-                                <div style="font-weight: 700; color: #fff;">${escapeHtml(album.name)}</div>
-                                <div style="font-size: 0.8rem; color: var(--text-secondary);">${escapeHtml(album.description || 'No description')}</div>
-                                <div style="font-size: 0.75rem; color: var(--accent-teal); margin-top: auto;">${album.item_ids ? album.item_ids.length : 0} photos</div>
-                            `;
-                            grid.appendChild(albCard);
-                        });
+                const grid = document.getElementById('photos-albums-grid');
+                if (grid) {
+                    grid.innerHTML = '';
+                    if (!albums || albums.length === 0) {
+                        grid.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 2rem 0; text-align: center;">No virtual albums created yet. Click "+ Create Album" to organize photos.</div>';
+                        return;
                     }
+
+                    albums.forEach(album => {
+                        const albCard = document.createElement('div');
+                        albCard.style.cssText = 'background: rgba(18, 16, 32, 0.6); border: 1px solid var(--card-border); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem;';
+                        albCard.innerHTML = `
+                            <div style="font-size: 2rem; margin-bottom: 0.25rem;">📁</div>
+                            <div style="font-weight: 700; color: #fff;">${escapeHtml(album.name)}</div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary);">${escapeHtml(album.description || 'No description')}</div>
+                            <div style="font-size: 0.75rem; color: var(--accent-teal); margin-top: auto;">${album.item_ids ? album.item_ids.length : 0} photos</div>
+                        `;
+                        grid.appendChild(albCard);
+                    });
                 }
             } catch (e) {
                 console.warn('Failed to load photos albums:', e);
@@ -4040,9 +4152,16 @@
             try {
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
                     await window.__TAURI_INTERNALS__.invoke('photos_create_album', { name: name.trim(), description });
-                    showToast(`Album '${name}' created!`);
-                    await loadPhotosAlbums();
+                } else {
+                    const resp = await fetch('/api/photos/albums', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: name.trim(), description })
+                    });
+                    if (!resp.ok) throw new Error(await resp.text() || 'Failed to create album');
                 }
+                showToast(`Album '${name}' created!`);
+                await loadPhotosAlbums();
             } catch (e) {
                 alert('Failed to create album: ' + e);
             }
@@ -4059,27 +4178,38 @@
             resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1;">Searching...</div>';
 
             try {
+                let results;
                 if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
-                    const results = await window.__TAURI_INTERNALS__.invoke('photos_search', {
+                    results = await window.__TAURI_INTERNALS__.invoke('photos_search', {
                         query,
                         camera,
                         favoriteOnly,
                         startDate,
                         endDate
                     });
-
-                    resContainer.innerHTML = '';
-                    if (!results || results.length === 0) {
-                        resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 1.5rem 0; text-align: center;">No photos matching your criteria.</div>';
-                        return;
-                    }
-
-                    results.forEach(item => {
-                        resContainer.appendChild(renderPhotoCard(item));
-                    });
+                } else {
+                    const params = new URLSearchParams();
+                    if (query) params.append('query', query);
+                    if (camera) params.append('camera', camera);
+                    if (favoriteOnly) params.append('favorite_only', 'true');
+                    if (startDate) params.append('start_date', startDate);
+                    if (endDate) params.append('end_date', endDate);
+                    const resp = await fetch(`/api/photos/search?${params.toString()}`);
+                    if (!resp.ok) throw new Error(await resp.text() || 'Photos search failed');
+                    results = await resp.json();
                 }
+
+                resContainer.innerHTML = '';
+                if (!results || results.length === 0) {
+                    resContainer.innerHTML = '<div style="color: var(--text-secondary); grid-column: 1 / -1; padding: 1.5rem 0; text-align: center;">No photos matching your criteria.</div>';
+                    return;
+                }
+
+                results.forEach(item => {
+                    resContainer.appendChild(renderPhotoCard(item));
+                });
             } catch (e) {
-                resContainer.innerHTML = `<div style="color: var(--accent-rose); grid-column: 1 / -1;">Search error: ${escapeHtml(e)}</div>`;
+                resContainer.innerHTML = `<div style="color: var(--accent-rose); grid-column: 1 / -1;">Search error: ${escapeHtml(e.message || String(e))}</div>`;
             }
         }
 

@@ -61,21 +61,36 @@ fn main() {
     }
 
     // 4. Find candidate pre-built binary
-    let candidate_paths = [
-        sidecar_target_dir.join(&profile).join(&bin_name),
-        sidecar_target_dir
-            .join(&target)
-            .join(&profile)
-            .join(&bin_name),
-        workspace_dir.join("target").join(&profile).join(&bin_name),
-        workspace_dir
-            .join("target")
-            .join(&target)
-            .join(&profile)
-            .join(&bin_name),
-        workspace_dir.join("target").join("release").join(&bin_name),
-        workspace_dir.join("target").join("debug").join(&bin_name),
-    ];
+    let candidate_paths: Vec<PathBuf> = if profile == "release" {
+        vec![
+            workspace_dir.join("target").join("release").join(&bin_name),
+            workspace_dir
+                .join("target")
+                .join(&target)
+                .join("release")
+                .join(&bin_name),
+            sidecar_target_dir.join("release").join(&bin_name),
+            sidecar_target_dir
+                .join(&target)
+                .join("release")
+                .join(&bin_name),
+        ]
+    } else {
+        vec![
+            workspace_dir.join("target").join(&profile).join(&bin_name),
+            workspace_dir
+                .join("target")
+                .join(&target)
+                .join(&profile)
+                .join(&bin_name),
+            sidecar_target_dir.join(&profile).join(&bin_name),
+            sidecar_target_dir
+                .join(&target)
+                .join(&profile)
+                .join(&bin_name),
+            workspace_dir.join("target").join("debug").join(&bin_name),
+        ]
+    };
 
     let found_bin = candidate_paths.into_iter().find(|p| p.is_file());
 
@@ -97,6 +112,13 @@ fn main() {
 
     if let Some(src_bin_path) = found_bin {
         let _ = fs::copy(&src_bin_path, &dest_bin_path);
+        // Also ensure temp directory copy is updated if on windows
+        if target.contains("windows") {
+            if let Ok(temp_dir) = env::var("TEMP") {
+                let temp_dest = PathBuf::from(temp_dir).join(&bin_name);
+                let _ = fs::copy(&src_bin_path, &temp_dest);
+            }
+        }
     } else if !dest_bin_path.exists() {
         // Create placeholder file so Tauri bundling / validation doesn't fail on missing resource
         let _ = fs::write(&dest_bin_path, b"");

@@ -544,6 +544,196 @@ pub async fn api_snapshots_create(
     }
 }
 
+/// HTTP Endpoint: Returns active configuration parsed as JSON.
+pub async fn api_get_config() -> impl IntoResponse {
+    let config_file = if std::path::Path::new(PRIVATE_CONFIG_FILE).exists() {
+        PRIVATE_CONFIG_FILE
+    } else {
+        DEFAULT_CONFIG_FILE
+    };
+
+    match std::fs::read_to_string(config_file) {
+        Ok(content) => match toml::from_str::<serde_json::Value>(&content) {
+            Ok(val) => Json(val).into_response(),
+            Err(e) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("Failed to parse config TOML: {}", e) })),
+            )
+                .into_response(),
+        },
+        Err(e) => (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("Config file not found: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+/// HTTP Endpoint: Saves configuration and notifies daemon.
+pub async fn api_save_config(
+    State(client): State<Arc<dyn DaemonClientPort>>,
+    Json(payload): axum::Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let config_file = if std::path::Path::new(PRIVATE_CONFIG_FILE).exists() {
+        PRIVATE_CONFIG_FILE
+    } else {
+        DEFAULT_CONFIG_FILE
+    };
+
+    match toml::to_string_pretty(&payload) {
+        Ok(toml_str) => match tokio::fs::write(config_file, toml_str).await {
+            Ok(_) => {
+                let _ = client.send_command("reload").await;
+                Json(json!({ "status": "saved", "config_file": config_file })).into_response()
+            }
+            Err(e) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("Failed to write config file: {}", e) })),
+            )
+                .into_response(),
+        },
+        Err(e) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("Failed to serialize TOML: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct BrowseQuery {
+    pub path: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct DirectoryEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct DirectoryListing {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<DirectoryEntry>,
+}
+
+/// HTTP Endpoint: Lists directory entries for file/folder browsing.
+pub async fn api_browse(
+    axum::extract::Query(query): axum::extract::Query<BrowseQuery>,
+) -> impl IntoResponse {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+
+    let target_path = match query.path {
+        Some(ref p) if !p.trim().is_empty() => p.clone(),
+        _ => home.clone(),
+    };
+
+    let p = std::path::Path::new(&target_path);
+    if !p.exists() {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("Path does not exist: {}", target_path) })),
+        )
+            .into_response();
+    }
+
+    let parent_path = p.parent().map(|parent| parent.to_string_lossy().to_string());
+    let mut entries = Vec::new();
+
+    #[cfg(windows)]
+    if query.path.is_none() || query.path.as_deref() == Some("") {
+        for drive in b'A'..=b'Z' {
+            let drive_str = format!("{}:\\", drive as char);
+            if std::path::Path::new(&drive_str).exists() {
+                entries.push(DirectoryEntry {
+                    name: drive_str.clone(),
+                    path: drive_str,
+                    is_dir: true,
+                });
+            }
+        }
+    }
+
+    if let Ok(mut dir) = tokio::fs::read_dir(p).await {
+        while let Ok(Some(entry)) = dir.next_entry().await {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if file_name.starts_with('.') {
+                continue;
+            }
+            if let Ok(ft) = entry.file_type().await {
+                if ft.is_dir() {
+                    entries.push(DirectoryEntry {
+                        name: file_name,
+                        path: entry.path().to_string_lossy().to_string(),
+                        is_dir: true,
+                    });
+                }
+            }
+        }
+    }
+
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    Json(DirectoryListing {
+        current_path: target_path,
+        parent_path,
+        entries,
+    })
+    .into_response()
+}
+
+#[derive(serde::Deserialize)]
+pub struct MkdirRequest {
+    pub path: String,
+}
+
+/// HTTP Endpoint: Creates a directory.
+pub async fn api_mkdir(Json(payload): axum::Json<MkdirRequest>) -> impl IntoResponse {
+    match tokio::fs::create_dir_all(&payload.path).await {
+        Ok(_) => Json(json!({ "status": "created", "path": payload.path })).into_response(),
+        Err(e) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed to create directory: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct TransferRequest {
+    pub source: String,
+    pub destination: String,
+    pub remote_path: Option<String>,
+}
+
+/// HTTP Endpoint: Executes cloud-to-cloud transfer between providers.
+pub async fn api_transfer(
+    State(client): State<Arc<dyn DaemonClientPort>>,
+    Json(payload): axum::Json<TransferRequest>,
+) -> impl IntoResponse {
+    let sub = payload.remote_path.as_deref().unwrap_or("");
+    let cmd = format!("transfer {} {} {}", payload.source, payload.destination, sub);
+    match client.send_command(&cmd).await {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                Json(v).into_response()
+            } else {
+                Json(json!({ "status": trimmed })).into_response()
+            }
+        }
+        Err(e) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Could not connect to daemon: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

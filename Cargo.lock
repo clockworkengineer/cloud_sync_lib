@@ -1399,10 +1399,13 @@ dependencies = [
  "async-stream",
  "async-trait",
  "axum",
+ "chrono",
+ "cloud_sync_photos",
  "futures-util",
  "serde",
  "serde_json",
  "tokio",
+ "toml 0.8.2",
  "tower-http 0.5.2",
 ]
 

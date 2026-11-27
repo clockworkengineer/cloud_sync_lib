@@ -133,17 +133,29 @@ pub fn spawn_periodic_sync_worker(state: SharedDaemonState, interval_secs: u64) 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    {
+        // Terminate any stale orphaned daemon from previous runs or older installs
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/IM", "cloud_sync_daemon.exe"])
+            .output();
+    }
+
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        // Desktop auto-launch initialization
-        if let Ok(current_exe) = std::env::current_exe() {
-            if let Ok(auto_start) = auto_launch::AutoLaunchBuilder::new()
-                .set_app_name("Cloud Sync")
-                .set_app_path(&current_exe.to_string_lossy())
-                .build()
-            {
-                if let Ok(false) = auto_start.is_enabled() {
-                    let _ = auto_start.enable();
+        // Desktop auto-launch initialization (only in release builds outside target directory)
+        #[cfg(not(debug_assertions))]
+        {
+            if let Ok(current_exe) = std::env::current_exe() {
+                let exe_str = current_exe.to_string_lossy();
+                if !exe_str.contains(r"\target\") {
+                    if let Ok(auto_start) = auto_launch::AutoLaunchBuilder::new()
+                        .set_app_name("Cloud Sync")
+                        .set_app_path(&exe_str)
+                        .build()
+                    {
+                        let _ = auto_start.enable();
+                    }
                 }
             }
         }
@@ -164,7 +176,7 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_shell::init());
     }
 
-    builder
+    let app = builder
         .setup(|app| {
             // Resolve directories for in-process sync engine
             let app_data_dir = app
@@ -262,6 +274,15 @@ pub fn run() {
             photos::photos_search,
             photos::photos_get_stats
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|_app_handle, event| {
+        #[cfg(target_os = "windows")]
+        if let tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } = event {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", "cloud_sync_daemon.exe"])
+                .output();
+        }
+    });
 }
