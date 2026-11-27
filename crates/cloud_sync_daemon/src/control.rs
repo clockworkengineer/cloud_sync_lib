@@ -108,12 +108,19 @@ async fn handle_status_command(state: &Arc<Mutex<DaemonState>>) -> String {
             "cloud"
         };
 
+        let error_msg = s
+            .connection_errors
+            .get(&clean_name)
+            .or_else(|| s.connection_errors.get(&raw_name))
+            .cloned();
+
         backend_details.push(serde_json::json!({
             "name": clean_name,
             "mode": mode,
             "is_simulated": is_sim,
             "simulation_reason": sim_reason,
             "is_failed": is_failed,
+            "error_message": error_msg,
         }));
     }
 
@@ -243,11 +250,28 @@ async fn handle_lifecycle_command(
                         )
                         .await
                         {
+                            let err_msg = e.to_string();
                             error!(
                                 "Bidirectional sync failed for backend '{}': {}",
                                 active_backend.backend.name(),
-                                e
+                                err_msg
                             );
+                            let _ = event_tx.send(
+                                serde_json::json!({
+                                    "type": "error",
+                                    "message": format!("[{}] Sync failed: {}", active_backend.backend.name(), err_msg),
+                                    "backend_name": active_backend.backend.name(),
+                                })
+                                .to_string(),
+                            );
+                            let mut lock = state_clone.lock().await;
+                            lock.connection_errors.insert(
+                                active_backend.backend.name().to_string(),
+                                err_msg,
+                            );
+                        } else {
+                            let mut lock = state_clone.lock().await;
+                            lock.connection_errors.remove(active_backend.backend.name());
                         }
                     }
                     info!("Manual sync completed!");

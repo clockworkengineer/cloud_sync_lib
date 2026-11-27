@@ -19,6 +19,16 @@ pub struct MegaProvider {
 
 crate::impl_provider_builder!(MegaProvider, MegaProviderBuilder, MegaCredentials);
 
+/// Helper to map `mega::Error` into semantic `StorageError` variants specifically for login.
+pub(crate) fn map_mega_login_error(err: mega::Error) -> StorageError {
+    match err {
+        mega::Error::MegaError(mega::ErrorCode::ENOENT) => StorageError::Authentication(
+            "MEGA login failed: Invalid email or password (user not found on MEGA)".to_string(),
+        ),
+        other => map_mega_error(other),
+    }
+}
+
 /// Helper to map `mega::Error` into semantic `StorageError` variants.
 pub(crate) fn map_mega_error(err: mega::Error) -> StorageError {
     match err {
@@ -87,7 +97,7 @@ impl MegaProvider {
         destination_folder: Option<&str>,
         create_folders: bool,
     ) -> Result<mega::Node, StorageError> {
-        let nodes = client.fetch_own_nodes().await.map_err(map_mega_error)?;
+        let mut nodes = client.fetch_own_nodes().await.map_err(map_mega_error)?;
 
         // Find the root node
         let mut current_node = nodes
@@ -121,9 +131,7 @@ impl MegaProvider {
             return Ok(current_node);
         }
 
-        for (i, segment) in segments.iter().enumerate() {
-            let is_last = i == segments.len() - 1;
-
+        for segment in segments.iter() {
             // Find child node matching the segment name
             let child = current_node
                 .children()
@@ -137,7 +145,7 @@ impl MegaProvider {
                     current_node = node;
                 }
                 None => {
-                    if create_folders && (!is_last || segments.len() > 1) {
+                    if create_folders {
                         // Create folder
                         client
                             .create_dir(&current_node, segment)
@@ -162,6 +170,7 @@ impl MegaProvider {
                                 message: "Failed to retrieve created folder".to_string(),
                                 status: None,
                             })?;
+                        nodes = updated_nodes;
                     } else {
                         return Err(StorageError::NotFound(format!(
                             "Path segment '{}' not found",
@@ -212,7 +221,7 @@ impl StorageBackend for MegaProvider {
                 client
                     .login(&email, &password, None)
                     .await
-                    .map_err(map_mega_error)?;
+                    .map_err(map_mega_login_error)?;
 
                 // Determine destination folder and file name
                 let path = Path::new(&remote_path);
@@ -295,7 +304,7 @@ impl StorageBackend for MegaProvider {
                 client
                     .login(&email, &password, None)
                     .await
-                    .map_err(map_mega_error)?;
+                    .map_err(map_mega_login_error)?;
 
                 let node = Self::resolve_node(&client, &remote_path, dest_folder.as_deref(), false)
                     .await?;
@@ -353,7 +362,7 @@ impl StorageBackend for MegaProvider {
                 client
                     .login(&email, &password, None)
                     .await
-                    .map_err(map_mega_error)?;
+                    .map_err(map_mega_login_error)?;
 
                 let node = Self::resolve_node(&client, &remote_path, dest_folder.as_deref(), false)
                     .await?;
@@ -397,11 +406,23 @@ impl StorageBackend for MegaProvider {
                 client
                     .login(&email, &password, None)
                     .await
-                    .map_err(map_mega_error)?;
+                    .map_err(map_mega_login_error)?;
 
-                let folder_node =
-                    Self::resolve_node(&client, &remote_path, dest_folder.as_deref(), false)
-                        .await?;
+                let folder_node = match Self::resolve_node(
+                    &client,
+                    &remote_path,
+                    dest_folder.as_deref(),
+                    false,
+                )
+                .await
+                {
+                    Ok(node) => node,
+                    Err(StorageError::NotFound(_)) if remote_path.is_empty() => {
+                        // If the root destination folder does not exist yet on MEGA, treat as empty directory
+                        return Ok(Vec::new());
+                    }
+                    Err(e) => return Err(e),
+                };
 
                 let nodes = client.fetch_own_nodes().await.map_err(map_mega_error)?;
 

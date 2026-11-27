@@ -186,7 +186,7 @@ impl SyncOrchestrator {
             Some(15.0),
             None,
         );
-        let plan = self
+        let plan = match self
             .plan_sync(
                 backend.as_ref(),
                 watch_dir,
@@ -195,7 +195,19 @@ impl SyncOrchestrator {
                 policy,
                 conflict_policy,
             )
-            .await?;
+            .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                broadcast_event(
+                    "error",
+                    &format!("Plan computation failed for {}: {}", backend_name, e),
+                    None,
+                    None,
+                );
+                return Err(e);
+            }
+        };
 
         broadcast_event(
             "status",
@@ -211,7 +223,7 @@ impl SyncOrchestrator {
             max_versions_per_file: 5,
         });
         let hook = self.interceptor.as_deref();
-        let _result = PlanExecutor::execute_with_options(
+        let _result = match PlanExecutor::execute_with_options(
             backend.clone(),
             &plan,
             Some(watch_dir),
@@ -220,7 +232,19 @@ impl SyncOrchestrator {
             dry_run,
             max_concurrency.max(1),
         )
-        .await?;
+        .await
+        {
+            Ok(res) => res,
+            Err(e) => {
+                broadcast_event(
+                    "error",
+                    &format!("Sync execution failed for {}: {}", backend_name, e),
+                    None,
+                    None,
+                );
+                return Err(e.into());
+            }
+        };
 
         if !dry_run {
             let mut state = self.state_repo.load(state_file_path).await;

@@ -2236,9 +2236,13 @@
                         simulatedNames.push(displayName);
                     }
 
+                    const detail = data.backend_details && data.backend_details.find(d => normalizeProviderName(d.name).toLowerCase() === cleanKey);
+                    const specificError = (detail && detail.error_message) ? detail.error_message : '';
+
                     if (isFailed) {
                         if (!loggedFailedBackends.has(displayName)) {
-                            addLogEntry('error', `Connection error: ${displayName} backend has invalid or placeholder credentials (refresh token needs updating).`);
+                            const errDesc = specificError || 'Authentication or connection failure (please verify credentials in Settings).';
+                            addLogEntry('error', `[${displayName}] Connection error: ${errDesc}`);
                             loggedFailedBackends.add(displayName);
                         }
                     } else {
@@ -2254,7 +2258,7 @@
                     if (isFailed) {
                         statusClass = 'failed';
                         badgeLabel = 'Failed';
-                        titleText = `${displayName}: Connection failed`;
+                        titleText = `${displayName}: Connection failed${specificError ? ' - ' + specificError : ''}`;
                     } else if (isSimulated) {
                         statusClass = 'simulated';
                         badgeLabel = 'Simulated';
@@ -2985,14 +2989,22 @@
 
         function initEventSource() {
             try {
-                const eventSource = new EventSource('/api/events');
+                const baseUrl = (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:') ? 'http://127.0.0.1:8082' : '';
+                const eventSource = new EventSource(`${baseUrl}/api/events`);
                 eventSource.onopen = () => {
                     console.log("SSE connected to /api/events");
                 };
                 eventSource.onmessage = (event) => {
                     try {
                         const data = JSON.parse(event.data);
-                        if (data.type === 'sync_event' || data.type === 'file_event') {
+                        if (data.type === 'error') {
+                            addLogEntry('error', data.message || `Error on ${data.backend_name || 'backend'}`);
+                            showToast(data.message || 'Synchronization error', 'error');
+                        } else if (data.type === 'status') {
+                            if (data.message && data.message !== 'Starting synchronization...' && data.message !== 'Scanning files and computing plan...') {
+                                addLogEntry('info', `[${data.backend_name || 'Sync'}] ${data.message}`);
+                            }
+                        } else if (data.type === 'sync_event' || data.type === 'file_event') {
                             addLogEntry('info', `Event: ${data.action || 'sync'} on ${data.path || ''}`);
                             const pulse = document.getElementById('status-pulse');
                             if (pulse) {

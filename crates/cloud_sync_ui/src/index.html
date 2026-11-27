@@ -1323,7 +1323,8 @@
 
     <!-- Settings & Cloud Providers Modal -->
     <div class="modal-backdrop" id="settings-modal" onclick="handleModalBackdropClick(event, 'settings-modal')">
-        <div class="modal-window" style="max-width: 820px; height: 85vh; max-height: 85vh; display: flex; flex-direction: column;">
+        <div class="modal-window"
+            style="max-width: 820px; height: 85vh; max-height: 85vh; display: flex; flex-direction: column;">
             <div class="modal-header">
                 <div class="modal-title">
                     <span>⚙️</span>
@@ -1333,11 +1334,15 @@
             </div>
 
             <!-- Tab Navigation (fixed above scrolling body) -->
-            <div style="padding: 0.85rem 1.75rem 0; background: #0f0d1b; flex-shrink: 0; border-bottom: 1px solid var(--card-border);">
+            <div
+                style="padding: 0.85rem 1.75rem 0; background: #0f0d1b; flex-shrink: 0; border-bottom: 1px solid var(--card-border);">
                 <div class="tab-bar" style="border-bottom: none; margin-bottom: 0; padding-bottom: 0.65rem;">
-                    <button class="tab-btn active" id="tab-btn-sync" onclick="switchSettingsTab('sync')">📁 Sync Directory</button>
-                    <button class="tab-btn" id="tab-btn-engine" onclick="switchSettingsTab('engine')">⚡ Preferences & Policy</button>
-                    <button class="tab-btn" id="tab-btn-providers" onclick="switchSettingsTab('providers')">☁️ Cloud Providers (<span id="enabled-providers-badge">0</span>)</button>
+                    <button class="tab-btn active" id="tab-btn-sync" onclick="switchSettingsTab('sync')">📁 Sync
+                        Directory</button>
+                    <button class="tab-btn" id="tab-btn-engine" onclick="switchSettingsTab('engine')">⚡ Preferences &
+                        Policy</button>
+                    <button class="tab-btn" id="tab-btn-providers" onclick="switchSettingsTab('providers')">☁️ Cloud
+                        Providers (<span id="enabled-providers-badge">0</span>)</button>
                 </div>
             </div>
 
@@ -2231,9 +2236,13 @@
                         simulatedNames.push(displayName);
                     }
 
+                    const detail = data.backend_details && data.backend_details.find(d => normalizeProviderName(d.name).toLowerCase() === cleanKey);
+                    const specificError = (detail && detail.error_message) ? detail.error_message : '';
+
                     if (isFailed) {
                         if (!loggedFailedBackends.has(displayName)) {
-                            addLogEntry('error', `Connection error: ${displayName} backend has invalid or placeholder credentials (refresh token needs updating).`);
+                            const errDesc = specificError || 'Authentication or connection failure (please verify credentials in Settings).';
+                            addLogEntry('error', `[${displayName}] Connection error: ${errDesc}`);
                             loggedFailedBackends.add(displayName);
                         }
                     } else {
@@ -2249,7 +2258,7 @@
                     if (isFailed) {
                         statusClass = 'failed';
                         badgeLabel = 'Failed';
-                        titleText = `${displayName}: Connection failed`;
+                        titleText = `${displayName}: Connection failed${specificError ? ' - ' + specificError : ''}`;
                     } else if (isSimulated) {
                         statusClass = 'simulated';
                         badgeLabel = 'Simulated';
@@ -2980,14 +2989,22 @@
 
         function initEventSource() {
             try {
-                const eventSource = new EventSource('/api/events');
+                const baseUrl = (window.__TAURI_INTERNALS__ || window.location.protocol === 'tauri:') ? 'http://127.0.0.1:8082' : '';
+                const eventSource = new EventSource(`${baseUrl}/api/events`);
                 eventSource.onopen = () => {
                     console.log("SSE connected to /api/events");
                 };
                 eventSource.onmessage = (event) => {
                     try {
                         const data = JSON.parse(event.data);
-                        if (data.type === 'sync_event' || data.type === 'file_event') {
+                        if (data.type === 'error') {
+                            addLogEntry('error', data.message || `Error on ${data.backend_name || 'backend'}`);
+                            showToast(data.message || 'Synchronization error', 'error');
+                        } else if (data.type === 'status') {
+                            if (data.message && data.message !== 'Starting synchronization...' && data.message !== 'Scanning files and computing plan...') {
+                                addLogEntry('info', `[${data.backend_name || 'Sync'}] ${data.message}`);
+                            }
+                        } else if (data.type === 'sync_event' || data.type === 'file_event') {
                             addLogEntry('info', `Event: ${data.action || 'sync'} on ${data.path || ''}`);
                             const pulse = document.getElementById('status-pulse');
                             if (pulse) {
