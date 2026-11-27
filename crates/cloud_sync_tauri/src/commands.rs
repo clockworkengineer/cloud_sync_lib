@@ -186,10 +186,18 @@ pub async fn stop(state: tauri::State<'_, SharedDaemonState>) -> Result<serde_js
 pub async fn start() -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        use cloud_sync_ui::client::DaemonClientPort;
+        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
+        if client.send_command("status").await.is_ok() {
+            return Ok(serde_json::json!({ "status": "already_running", "daemon_running": true }));
+        }
+
         let config_file = if std::path::Path::new(cloud_sync_ui::PRIVATE_CONFIG_FILE).exists() {
-            cloud_sync_ui::PRIVATE_CONFIG_FILE
+            cloud_sync_ui::PRIVATE_CONFIG_FILE.to_string()
+        } else if std::path::Path::new(cloud_sync_ui::DEFAULT_CONFIG_FILE).exists() {
+            cloud_sync_ui::DEFAULT_CONFIG_FILE.to_string()
         } else {
-            cloud_sync_ui::DEFAULT_CONFIG_FILE
+            cloud_sync_ui::handlers::resolve_config_file_path()
         };
 
         let daemon_exe_name = if cfg!(target_os = "windows") {
@@ -207,26 +215,67 @@ pub async fn start() -> Result<serde_json::Value, String> {
                 }
             }
         }
+        if daemon_bin_path.is_none() {
+            let path = std::path::Path::new(daemon_exe_name);
+            if path.exists() {
+                daemon_bin_path = Some(path.to_path_buf());
+            }
+        }
+        if daemon_bin_path.is_none() {
+            let candidate = std::path::Path::new("target").join("release").join(daemon_exe_name);
+            if candidate.exists() {
+                daemon_bin_path = Some(candidate);
+            }
+        }
+        if daemon_bin_path.is_none() {
+            let candidate = std::path::Path::new("target").join("debug").join(daemon_exe_name);
+            if candidate.exists() {
+                daemon_bin_path = Some(candidate);
+            }
+        }
 
-        let exe_to_run = daemon_bin_path
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| daemon_exe_name.to_string());
+        let offline_log = cloud_sync_ui::get_offline_log_path();
 
-        let mut cmd = std::process::Command::new(&exe_to_run);
-        cmd.arg(config_file);
+        let mut cmd = if let Some(bin_path) = daemon_bin_path {
+            let mut c = std::process::Command::new(bin_path);
+            c.arg(&config_file);
+            c
+        } else {
+            let mut c = std::process::Command::new("cargo");
+            c.arg("run")
+                .arg("--bin")
+                .arg("cloud_sync_daemon")
+                .arg("--")
+                .arg(&config_file);
+            c
+        };
+
+        cmd.arg("--log-file")
+            .arg(&offline_log)
+            .arg("--ui-addr")
+            .arg(cloud_sync_ui::get_ui_bind_addr())
+            .arg("--control-addr")
+            .arg(cloud_sync_ui::get_daemon_control_addr())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .stdin(std::process::Stdio::null());
+
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x08000000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
+
         let _ = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn daemon process: {}", e))?;
+
         tokio::time::sleep(tokio::time::Duration::from_millis(
             cloud_sync_ui::DAEMON_SPAWN_DELAY_MS,
         ))
         .await;
+
         Ok(serde_json::json!({ "status": "started", "daemon_running": true }))
     }
 

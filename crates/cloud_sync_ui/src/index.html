@@ -2449,16 +2449,27 @@
             btn.disabled = true;
             isStartingDaemon = true;
 
-            addLogEntry('info', "Requesting daemon start...");
-            const res = await apiCall('/start', 'POST');
-            if (res && res.status) {
-                addLogEntry('info', `Daemon start request succeeded: ${res.status}`);
-                await pollStatus();
-            } else {
-                addLogEntry('error', "Failed to start daemon.");
-                btn.innerHTML = '▶ Start Daemon';
-                btn.disabled = false;
+            try {
+                addLogEntry('info', "Requesting daemon start...");
+                const res = await apiCall('/start', 'POST');
+                if (res && (res.status || res.daemon_running)) {
+                    addLogEntry('info', `Daemon start request succeeded: ${res.status || 'OK'}`);
+                    for (let attempt = 0; attempt < 8; attempt++) {
+                        await new Promise(r => setTimeout(r, 1000));
+                        const status = await apiCall('/status');
+                        if (status && (status.daemon_running || status.running)) {
+                            addLogEntry('info', "Daemon is online and responsive.");
+                            break;
+                        }
+                    }
+                } else {
+                    addLogEntry('error', "Failed to start daemon.");
+                }
+            } catch (err) {
+                addLogEntry('error', `Error starting daemon: ${err.message || err}`);
+            } finally {
                 isStartingDaemon = false;
+                await pollStatus();
             }
         }
 

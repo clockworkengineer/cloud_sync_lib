@@ -135,10 +135,12 @@ pub fn spawn_periodic_sync_worker(state: SharedDaemonState, interval_secs: u64) 
 pub fn run() {
     #[cfg(target_os = "windows")]
     {
-        // Terminate any stale orphaned daemon from previous runs or older installs
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "cloud_sync_daemon.exe"])
-            .output();
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/F", "/IM", "cloud_sync_daemon.exe"])
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.output();
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -303,9 +305,12 @@ pub fn run() {
     app.run(|_app_handle, event| {
         #[cfg(target_os = "windows")]
         if let tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } = event {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/IM", "cloud_sync_daemon.exe"])
-                .output();
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let mut cmd = std::process::Command::new("taskkill");
+            cmd.args(["/F", "/IM", "cloud_sync_daemon.exe"])
+                .creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.output();
         }
     });
 }
