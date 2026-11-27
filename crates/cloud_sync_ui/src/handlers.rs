@@ -36,27 +36,105 @@ pub async fn send_daemon_cmd(cmd: &str) -> Result<String, std::io::Error> {
     })
 }
 
+/// Helper to resolve the best available config file path.
+pub fn resolve_config_file_path() -> String {
+    if let Ok(path) = std::env::var("CLOUDSYNC_CONFIG_PATH") {
+        if std::path::Path::new(&path).exists() {
+            return path;
+        }
+    }
+    if std::path::Path::new(PRIVATE_CONFIG_FILE).exists() {
+        return PRIVATE_CONFIG_FILE.to_string();
+    }
+    if std::path::Path::new(DEFAULT_CONFIG_FILE).exists() {
+        return DEFAULT_CONFIG_FILE.to_string();
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let p1 = std::path::PathBuf::from(&appdata).join("com.cloudsync.app").join("config.toml");
+        if p1.exists() {
+            return p1.to_string_lossy().to_string();
+        }
+        let p2 = std::path::PathBuf::from(&appdata).join("CloudSync").join("config.toml");
+        if p2.exists() {
+            return p2.to_string_lossy().to_string();
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        let p = std::path::PathBuf::from(home).join(".config").join("cloud_sync").join("config.toml");
+        if p.exists() {
+            return p.to_string_lossy().to_string();
+        }
+    }
+    DEFAULT_CONFIG_FILE.to_string()
+}
+
 /// Helper to determine active configured log file path when daemon is offline.
 pub fn get_offline_log_path() -> String {
-    let config_file = if std::path::Path::new(PRIVATE_CONFIG_FILE).exists() {
-        PRIVATE_CONFIG_FILE
-    } else {
-        DEFAULT_CONFIG_FILE
-    };
-    if let Ok(content) = std::fs::read_to_string(config_file) {
+    if let Ok(path) = std::env::var("CLOUDSYNC_LOG_PATH") {
+        if std::path::Path::new(&path).exists() {
+            return path;
+        }
+    }
+
+    let config_file = resolve_config_file_path();
+    let cfg_path = std::path::Path::new(&config_file);
+    let cfg_parent = cfg_path.parent();
+
+    if let Ok(content) = std::fs::read_to_string(&config_file) {
         for line in content.lines() {
             let line = line.trim();
             if line.starts_with("log_file") {
                 if let Some((_, val)) = line.split_once('=') {
                     let val = val.trim().trim_matches('"').trim_matches('\'');
                     if !val.is_empty() {
-                        return val.to_string();
+                        let path = std::path::PathBuf::from(val);
+                        if path.is_absolute() && path.exists() {
+                            return path.to_string_lossy().to_string();
+                        }
+                        if let Some(parent) = cfg_parent {
+                            if !parent.as_os_str().is_empty() {
+                                let joined = parent.join(&path);
+                                if joined.exists() {
+                                    return joined.to_string_lossy().to_string();
+                                }
+                            }
+                        }
+                        if path.exists() {
+                            return path.to_string_lossy().to_string();
+                        }
                     }
                 }
             }
         }
     }
-    "daemon.log".to_string()
+
+    let mut candidates = Vec::new();
+    if let Some(parent) = cfg_parent {
+        if !parent.as_os_str().is_empty() {
+            candidates.push(parent.join("daemon.log"));
+        }
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        candidates.push(std::path::PathBuf::from(&appdata).join("com.cloudsync.app").join("daemon.log"));
+        candidates.push(std::path::PathBuf::from(&appdata).join("CloudSync").join("daemon.log"));
+        candidates.push(std::path::PathBuf::from(&appdata).join("CloudSync").join("logs").join("daemon.log"));
+    }
+    candidates.push(std::path::PathBuf::from("daemon.log"));
+    if let Ok(temp) = std::env::var("TEMP") {
+        candidates.push(std::path::PathBuf::from(temp).join("daemon.log"));
+    }
+
+    for c in &candidates {
+        if c.exists() {
+            return c.to_string_lossy().to_string();
+        }
+    }
+
+    candidates
+        .into_iter()
+        .next()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "daemon.log".to_string())
 }
 
 /// HTTP Endpoint: Returns the current status of the daemon.
@@ -112,6 +190,14 @@ pub async fn api_logs(State(client): State<Arc<dyn DaemonClientPort>>) -> impl I
             content,
         )
             .into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+            [(
+                axum::http::header::CONTENT_TYPE,
+                "text/plain; charset=utf-8",
+            )],
+            "(No logs recorded yet. The cloud sync daemon has not generated any log output.)".to_string(),
+        )
+            .into_response(),
         Err(e) => (
             [(
                 axum::http::header::CONTENT_TYPE,
@@ -128,11 +214,8 @@ pub async fn api_logs(State(client): State<Arc<dyn DaemonClientPort>>) -> impl I
 
 /// HTTP Endpoint: Spawns the background daemon as a detached process if not running.
 pub async fn api_start() -> impl IntoResponse {
-    let config_file = if std::path::Path::new(PRIVATE_CONFIG_FILE).exists() {
-        PRIVATE_CONFIG_FILE
-    } else {
-        DEFAULT_CONFIG_FILE
-    };
+    let config_file = resolve_config_file_path();
+    let offline_log = get_offline_log_path();
 
     println!("Starting cloud_sync_daemon with config: {}", config_file);
 
@@ -177,7 +260,7 @@ pub async fn api_start() -> impl IntoResponse {
     let mut cmd = if let Some(bin_path) = daemon_bin_path {
         println!("Spawning daemon binary: {:?}", bin_path);
         let mut c = tokio::process::Command::new(bin_path);
-        c.arg(config_file);
+        c.arg(&config_file);
         c
     } else {
         println!("Spawning daemon via cargo run");
@@ -186,11 +269,13 @@ pub async fn api_start() -> impl IntoResponse {
             .arg("--bin")
             .arg("cloud_sync_daemon")
             .arg("--")
-            .arg(config_file);
+            .arg(&config_file);
         c
     };
 
-    cmd.arg("--ui-addr")
+    cmd.arg("--log-file")
+        .arg(&offline_log)
+        .arg("--ui-addr")
         .arg(crate::get_ui_bind_addr())
         .arg("--control-addr")
         .arg(crate::get_daemon_control_addr())

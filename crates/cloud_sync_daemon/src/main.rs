@@ -112,26 +112,65 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|| config.log_file.clone())
         .unwrap_or_else(|| "daemon.log".to_string());
 
-    let log_path = std::path::PathBuf::from(&resolved_log_file);
-    let directory = log_path
+    let mut log_path = std::path::PathBuf::from(&resolved_log_file);
+    if log_path.is_relative() {
+        if let Some(cfg_parent) = std::path::Path::new(&config_file).parent() {
+            if !cfg_parent.as_os_str().is_empty() {
+                log_path = cfg_parent.join(log_path);
+            }
+        }
+    }
+
+    let raw_directory = log_path
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."));
-    let directory = if directory.as_os_str().is_empty() {
+    let mut directory = if raw_directory.as_os_str().is_empty() {
         std::path::Path::new(".")
     } else {
-        directory
+        raw_directory
+    }
+    .to_path_buf();
+    let _ = std::fs::create_dir_all(&directory);
+
+    // Verify directory is writable; if not (e.g. Program Files / read-only directory), fall back to AppData or Temp
+    let test_probe = directory.join(".log_probe");
+    let is_dir_writable = match std::fs::OpenOptions::new().write(true).create(true).open(&test_probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&test_probe);
+            true
+        }
+        Err(_) => false,
     };
-    let _ = std::fs::create_dir_all(directory);
+
+    if !is_dir_writable {
+        let fallback_dir = std::env::var("APPDATA")
+            .map(|a| PathBuf::from(a).join("com.cloudsync.app"))
+            .unwrap_or_else(|_| {
+                std::env::var("TEMP")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("."))
+            });
+        let _ = std::fs::create_dir_all(&fallback_dir);
+        directory = fallback_dir;
+    }
+
     let file_name = log_path
         .file_name()
         .unwrap_or_else(|| std::ffi::OsStr::new("daemon.log"))
         .to_string_lossy()
         .to_string();
 
-    let file_appender = tracing_appender::rolling::never(directory, &file_name);
-    let (non_blocking, _log_guard) = tracing_appender::non_blocking(file_appender);
+    let final_log_path = directory.join(&file_name);
 
-    let clean_log_path = if let Ok(canon) = std::fs::canonicalize(&log_path) {
+    let (non_blocking, _log_guard) = match std::panic::catch_unwind(|| {
+        let appender = tracing_appender::rolling::never(&directory, &file_name);
+        tracing_appender::non_blocking(appender)
+    }) {
+        Ok((nb, guard)) => (Some(nb), Some(guard)),
+        Err(_) => (None, None),
+    };
+
+    let clean_log_path = if let Ok(canon) = std::fs::canonicalize(&final_log_path) {
         let s = canon.to_string_lossy().to_string();
         if let Some(stripped) = s.strip_prefix(r"\\?\") {
             stripped.to_string()
@@ -139,14 +178,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             s
         }
     } else {
-        log_path.to_string_lossy().to_string()
+        final_log_path.to_string_lossy().to_string()
     };
 
-    tracing_subscriber::registry()
-        .with(fmt::layer().with_writer(non_blocking))
+    let subscriber = tracing_subscriber::registry()
         .with(fmt::layer())
-        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")));
+
+    if let Some(nb) = non_blocking {
+        subscriber.with(fmt::layer().with_writer(nb)).init();
+    } else {
+        subscriber.init();
+    }
 
     info!(
         "Starting Cloud Sync Daemon using config: {}...",
@@ -177,14 +220,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Ensure the directories exist
-    fs::create_dir_all(&config.watch_directory).await?;
-    let watch_dir = fs::canonicalize(&config.watch_directory).await?;
+    let mut watch_dir_path = std::path::PathBuf::from(&config.watch_directory);
+    if watch_dir_path.is_relative() {
+        if let Some(cfg_parent) = std::path::Path::new(&config_file).parent() {
+            if !cfg_parent.as_os_str().is_empty() {
+                watch_dir_path = cfg_parent.join(watch_dir_path);
+            }
+        }
+    }
+    fs::create_dir_all(&watch_dir_path).await?;
+    let watch_dir = fs::canonicalize(&watch_dir_path).await?;
     info!("Watching directory: {:?}", watch_dir);
 
     // Resolve sync state directory (CLI arg > config file > default "sync_state")
-    let state_dir = cli_state_dir
+    let mut state_dir = cli_state_dir
         .or_else(|| config.state_directory.clone())
         .unwrap_or_else(|| PathBuf::from("sync_state"));
+    if state_dir.is_relative() {
+        if let Some(cfg_parent) = std::path::Path::new(&config_file).parent() {
+            if !cfg_parent.as_os_str().is_empty() {
+                state_dir = cfg_parent.join(state_dir);
+            }
+        }
+    }
     let _ = fs::create_dir_all(&state_dir).await;
     info!("Sync state directory: {:?}", state_dir);
     engine::migrate_legacy_state_files(&watch_dir, &state_dir).await;

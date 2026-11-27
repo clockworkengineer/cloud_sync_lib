@@ -198,7 +198,7 @@ pub fn run() {
 
             let in_process_state = tauri::async_runtime::block_on(create_in_process_state(
                 watch_dir,
-                state_dir,
+                state_dir.clone(),
                 config_file.clone(),
             ));
             app.manage(in_process_state.clone());
@@ -208,20 +208,43 @@ pub fn run() {
                 use tauri_plugin_shell::ShellExt;
                 let mut spawned = false;
                 if let Ok(sidecar) = app.shell().sidecar("cloud_sync_daemon") {
-                    if let Ok((mut rx, _child)) = sidecar.args([&config_file]).spawn() {
-                        spawned = true;
-                        tauri::async_runtime::spawn(async move {
-                            while let Some(event) = rx.recv().await {
-                                if let tauri_plugin_shell::process::CommandEvent::Stdout(line) =
-                                    event
-                                {
-                                    println!(
-                                        "[Daemon] {}",
-                                        String::from_utf8_lossy(&line).trim_end()
-                                    );
+                    let log_path_str = app_data_dir.join("daemon.log").to_string_lossy().to_string();
+                    let state_path_str = state_dir.to_string_lossy().to_string();
+                    match sidecar
+                        .args([
+                            &config_file,
+                            "--log-file",
+                            &log_path_str,
+                            "--state-dir",
+                            &state_path_str,
+                        ])
+                        .spawn()
+                    {
+                        Ok((mut rx, _child)) => {
+                            spawned = true;
+                            tauri::async_runtime::spawn(async move {
+                                while let Some(event) = rx.recv().await {
+                                    match event {
+                                        tauri_plugin_shell::process::CommandEvent::Stdout(line) => {
+                                            println!(
+                                                "[Daemon] {}",
+                                                String::from_utf8_lossy(&line).trim_end()
+                                            );
+                                        }
+                                        tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
+                                            eprintln!(
+                                                "[Daemon Error] {}",
+                                                String::from_utf8_lossy(&line).trim_end()
+                                            );
+                                        }
+                                        _ => {}
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to spawn cloud_sync_daemon sidecar: {}", e);
+                        }
                     }
                 }
                 spawned

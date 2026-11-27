@@ -630,6 +630,9 @@ pub async fn logs(state: tauri::State<'_, SharedDaemonState>) -> Result<String, 
         let offline_path = cloud_sync_ui::get_offline_log_path();
         match tokio::fs::read_to_string(&offline_path).await {
             Ok(content) => Ok(content),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok("(No logs recorded yet. The cloud sync daemon has not generated any log output.)".to_string())
+            }
             Err(e) => Ok(format!(
                 "(Daemon is offline and could not read local log file '{}': {})",
                 offline_path, e

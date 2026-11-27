@@ -18,6 +18,10 @@ pub async fn handle_control_command(
     if parts.is_empty() {
         return "Error: Empty command\n".to_string();
     }
+    // If a browser connects directly to the control port, redirect it to the Web UI on port 8082
+    if parts[0] == "GET" || parts[0] == "POST" || parts[0] == "HEAD" || parts[0] == "OPTIONS" {
+        return "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:8082/\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><head><meta http-equiv=\"refresh\" content=\"0; url=http://127.0.0.1:8082/\"></head><body><h2>Redirecting to Cloud Sync Web UI...</h2><p>Please visit <a href=\"http://127.0.0.1:8082/\">http://127.0.0.1:8082/</a></p></body></html>\r\n".to_string();
+    }
     match parts[0] {
         "status" => handle_status_command(state).await,
         "get_log" | "log" | "pause" | "resume" | "reload" | "sync" | "clear" | "stop" => {

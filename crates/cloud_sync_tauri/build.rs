@@ -92,7 +92,14 @@ fn main() {
         ]
     };
 
-    let found_bin = candidate_paths.into_iter().find(|p| p.is_file());
+    let found_bin = candidate_paths
+        .into_iter()
+        .filter(|p| p.is_file())
+        .max_by_key(|p| {
+            p.metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+        });
 
     // 5. Ensure binaries folder exists
     let dest_dir = manifest_dir.join("binaries");
