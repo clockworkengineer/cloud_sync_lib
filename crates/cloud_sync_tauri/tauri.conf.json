@@ -1,6 +1,6 @@
 {
   "productName": "Cloud Sync",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "com.cloudsync.app",
   "build": {
     "beforeBuildCommand": "cargo build --release -p cloud_sync_daemon --all-features",
