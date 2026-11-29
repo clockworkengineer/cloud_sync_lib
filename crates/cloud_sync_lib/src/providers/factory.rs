@@ -139,396 +139,50 @@ impl BackendFactory for LocalSimFactory {
     }
 }
 
-#[cfg(feature = "google_drive")]
-pub struct GoogleDriveFactory;
+macro_rules! define_backend_factory {
+    ($struct_name:ident, $feature:literal, $provider_name:literal, $creds_type:ty, $variant:ident) => {
+        #[cfg(feature = $feature)]
+        pub struct $struct_name;
 
-#[cfg(feature = "google_drive")]
-impl BackendFactory for GoogleDriveFactory {
-    fn provider_name(&self) -> &'static str {
-        "google_drive"
-    }
+        #[cfg(feature = $feature)]
+        impl BackendFactory for $struct_name {
+            fn provider_name(&self) -> &'static str {
+                $provider_name
+            }
 
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::OAuthCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::GoogleDrive(creds),
-            sim_root,
-        ))
-    }
+            fn create(
+                &self,
+                config: &JsonValue,
+                sim_root: PathBuf,
+            ) -> Result<Arc<dyn StorageBackend>, StorageError> {
+                let creds: $creds_type =
+                    serde_json::from_value(config.clone()).map_err(config_err)?;
+                Ok(super::BackendRegistry::create_backend(
+                    super::BackendCredentials::$variant(creds),
+                    sim_root,
+                ))
+            }
+        }
+    };
 }
 
-#[cfg(feature = "dropbox")]
-pub struct DropboxFactory;
-
-#[cfg(feature = "dropbox")]
-impl BackendFactory for DropboxFactory {
-    fn provider_name(&self) -> &'static str {
-        "dropbox"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::OAuthCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::Dropbox(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "onedrive")]
-pub struct OneDriveFactory;
-
-#[cfg(feature = "onedrive")]
-impl BackendFactory for OneDriveFactory {
-    fn provider_name(&self) -> &'static str {
-        "onedrive"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::OAuthCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::OneDrive(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "webdav")]
-pub struct WebDAVFactory;
-
-#[cfg(feature = "webdav")]
-impl BackendFactory for WebDAVFactory {
-    fn provider_name(&self) -> &'static str {
-        "webdav"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::WebDAVCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::WebDAV(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "s3")]
-pub struct S3Factory;
-
-#[cfg(feature = "s3")]
-impl BackendFactory for S3Factory {
-    fn provider_name(&self) -> &'static str {
-        "s3"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::S3Credentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::S3(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "box")]
-pub struct BoxFactory;
-
-#[cfg(feature = "box")]
-impl BackendFactory for BoxFactory {
-    fn provider_name(&self) -> &'static str {
-        "box"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::OAuthCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::Box(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "nextcloud")]
-pub struct NextcloudFactory;
-
-#[cfg(feature = "nextcloud")]
-impl BackendFactory for NextcloudFactory {
-    fn provider_name(&self) -> &'static str {
-        "nextcloud"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::NextcloudCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::Nextcloud(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "mega")]
-pub struct MegaFactory;
-
-#[cfg(feature = "mega")]
-impl BackendFactory for MegaFactory {
-    fn provider_name(&self) -> &'static str {
-        "mega"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::MegaCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::Mega(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "sftp")]
-pub struct SFTPFactory;
-
-#[cfg(feature = "sftp")]
-impl BackendFactory for SFTPFactory {
-    fn provider_name(&self) -> &'static str {
-        "sftp"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::SFTPCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::SFTP(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "azure_blob")]
-pub struct AzureBlobFactory;
-
-#[cfg(feature = "azure_blob")]
-impl BackendFactory for AzureBlobFactory {
-    fn provider_name(&self) -> &'static str {
-        "azure_blob"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::AzureBlobCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::AzureBlob(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "b2")]
-pub struct B2Factory;
-
-#[cfg(feature = "b2")]
-impl BackendFactory for B2Factory {
-    fn provider_name(&self) -> &'static str {
-        "b2"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::B2Credentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::B2(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "pcloud")]
-pub struct PCloudFactory;
-
-#[cfg(feature = "pcloud")]
-impl BackendFactory for PCloudFactory {
-    fn provider_name(&self) -> &'static str {
-        "pcloud"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::PCloudCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::PCloud(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "gcs")]
-pub struct GCSFactory;
-
-#[cfg(feature = "gcs")]
-impl BackendFactory for GCSFactory {
-    fn provider_name(&self) -> &'static str {
-        "gcs"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::GCSCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::GCS(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "ipfs")]
-pub struct IPFSFactory;
-
-#[cfg(feature = "ipfs")]
-impl BackendFactory for IPFSFactory {
-    fn provider_name(&self) -> &'static str {
-        "ipfs"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::IPFSCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::IPFS(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "ftp")]
-pub struct FtpFactory;
-
-#[cfg(feature = "ftp")]
-impl BackendFactory for FtpFactory {
-    fn provider_name(&self) -> &'static str {
-        "ftp"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::FtpCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::FTP(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "http")]
-pub struct HttpFactory;
-
-#[cfg(feature = "http")]
-impl BackendFactory for HttpFactory {
-    fn provider_name(&self) -> &'static str {
-        "http"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::HttpCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::HTTP(creds),
-            sim_root,
-        ))
-    }
-}
-
-#[cfg(feature = "smb")]
-pub struct SmbFactory;
-
-#[cfg(feature = "smb")]
-impl BackendFactory for SmbFactory {
-    fn provider_name(&self) -> &'static str {
-        "smb"
-    }
-
-    fn create(
-        &self,
-        config: &JsonValue,
-        sim_root: PathBuf,
-    ) -> Result<Arc<dyn StorageBackend>, StorageError> {
-        let creds: super::SmbCredentials =
-            serde_json::from_value(config.clone()).map_err(config_err)?;
-        Ok(super::BackendRegistry::create_backend(
-            super::BackendCredentials::SMB(creds),
-            sim_root,
-        ))
-    }
-}
+define_backend_factory!(GoogleDriveFactory, "google_drive", "google_drive", super::OAuthCredentials, GoogleDrive);
+define_backend_factory!(DropboxFactory, "dropbox", "dropbox", super::OAuthCredentials, Dropbox);
+define_backend_factory!(OneDriveFactory, "onedrive", "onedrive", super::OAuthCredentials, OneDrive);
+define_backend_factory!(WebDAVFactory, "webdav", "webdav", super::WebDAVCredentials, WebDAV);
+define_backend_factory!(S3Factory, "s3", "s3", super::S3Credentials, S3);
+define_backend_factory!(BoxFactory, "box", "box", super::OAuthCredentials, Box);
+define_backend_factory!(NextcloudFactory, "nextcloud", "nextcloud", super::NextcloudCredentials, Nextcloud);
+define_backend_factory!(MegaFactory, "mega", "mega", super::MegaCredentials, Mega);
+define_backend_factory!(SFTPFactory, "sftp", "sftp", super::SFTPCredentials, SFTP);
+define_backend_factory!(AzureBlobFactory, "azure_blob", "azure_blob", super::AzureBlobCredentials, AzureBlob);
+define_backend_factory!(B2Factory, "b2", "b2", super::B2Credentials, B2);
+define_backend_factory!(PCloudFactory, "pcloud", "pcloud", super::PCloudCredentials, PCloud);
+define_backend_factory!(GCSFactory, "gcs", "gcs", super::GCSCredentials, GCS);
+define_backend_factory!(IPFSFactory, "ipfs", "ipfs", super::IPFSCredentials, IPFS);
+define_backend_factory!(FtpFactory, "ftp", "ftp", super::FtpCredentials, FTP);
+define_backend_factory!(HttpFactory, "http", "http", super::HttpCredentials, HTTP);
+define_backend_factory!(SmbFactory, "smb", "smb", super::SmbCredentials, SMB);
 
 #[cfg(test)]
 mod tests {

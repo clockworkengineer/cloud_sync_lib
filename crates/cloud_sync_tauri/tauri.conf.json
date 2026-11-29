@@ -4,9 +4,8 @@
   "identifier": "com.cloudsync.app",
   "build": {
     "beforeBuildCommand": "cargo build --release -p cloud_sync_daemon --all-features",
-    "frontendDist": "dist"
+    "frontendDist": "../cloud_sync_ui/frontend"
   },
-
   "bundle": {
     "active": true,
     "targets": "all",

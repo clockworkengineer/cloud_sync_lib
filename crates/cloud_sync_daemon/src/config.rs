@@ -157,22 +157,7 @@ pub fn get_default_config_path() -> std::path::PathBuf {
     }
 }
 
-fn expand_path(p: PathBuf) -> PathBuf {
-    let p_str = p.to_string_lossy();
-    if p_str.starts_with("~/") || p_str == "~" {
-        let home_dir = std::env::var("USERPROFILE")
-            .or_else(|_| std::env::var("HOME"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| std::env::temp_dir());
-        if p_str == "~" {
-            home_dir
-        } else {
-            home_dir.join(&p_str[2..])
-        }
-    } else {
-        p
-    }
-}
+use cloud_sync_lib::paths::expand_path;
 
 /// Load configuration from a TOML file. If the file doesn't exist, a default config is created and saved.
 ///

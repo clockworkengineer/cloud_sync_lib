@@ -18,7 +18,7 @@ use crate::{DAEMON_SPAWN_DELAY_MS, DEFAULT_CONFIG_FILE, PRIVATE_CONFIG_FILE};
 
 /// Serves the static HTML user interface dashboard.
 pub async fn serve_index() -> Html<&'static str> {
-    Html(include_str!("index.html"))
+    Html(include_str!("../frontend/index.html"))
 }
 
 /// Helper function to transmit a control command to the daemon via local TCP socket.
@@ -36,106 +36,9 @@ pub async fn send_daemon_cmd(cmd: &str) -> Result<String, std::io::Error> {
     })
 }
 
-/// Helper to resolve the best available config file path.
-pub fn resolve_config_file_path() -> String {
-    if let Ok(path) = std::env::var("CLOUDSYNC_CONFIG_PATH") {
-        if std::path::Path::new(&path).exists() {
-            return path;
-        }
-    }
-    if std::path::Path::new(PRIVATE_CONFIG_FILE).exists() {
-        return PRIVATE_CONFIG_FILE.to_string();
-    }
-    if std::path::Path::new(DEFAULT_CONFIG_FILE).exists() {
-        return DEFAULT_CONFIG_FILE.to_string();
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let p1 = std::path::PathBuf::from(&appdata).join("com.cloudsync.app").join("config.toml");
-        if p1.exists() {
-            return p1.to_string_lossy().to_string();
-        }
-        let p2 = std::path::PathBuf::from(&appdata).join("CloudSync").join("config.toml");
-        if p2.exists() {
-            return p2.to_string_lossy().to_string();
-        }
-    }
-    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        let p = std::path::PathBuf::from(home).join(".config").join("cloud_sync").join("config.toml");
-        if p.exists() {
-            return p.to_string_lossy().to_string();
-        }
-    }
-    DEFAULT_CONFIG_FILE.to_string()
-}
-
-/// Helper to determine active configured log file path when daemon is offline.
-pub fn get_offline_log_path() -> String {
-    if let Ok(path) = std::env::var("CLOUDSYNC_LOG_PATH") {
-        if std::path::Path::new(&path).exists() {
-            return path;
-        }
-    }
-
-    let config_file = resolve_config_file_path();
-    let cfg_path = std::path::Path::new(&config_file);
-    let cfg_parent = cfg_path.parent();
-
-    if let Ok(content) = std::fs::read_to_string(&config_file) {
-        for line in content.lines() {
-            let line = line.trim();
-            if line.starts_with("log_file") {
-                if let Some((_, val)) = line.split_once('=') {
-                    let val = val.trim().trim_matches('"').trim_matches('\'');
-                    if !val.is_empty() {
-                        let path = std::path::PathBuf::from(val);
-                        if path.is_absolute() && path.exists() {
-                            return path.to_string_lossy().to_string();
-                        }
-                        if let Some(parent) = cfg_parent {
-                            if !parent.as_os_str().is_empty() {
-                                let joined = parent.join(&path);
-                                if joined.exists() {
-                                    return joined.to_string_lossy().to_string();
-                                }
-                            }
-                        }
-                        if path.exists() {
-                            return path.to_string_lossy().to_string();
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mut candidates = Vec::new();
-    if let Some(parent) = cfg_parent {
-        if !parent.as_os_str().is_empty() {
-            candidates.push(parent.join("daemon.log"));
-        }
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        candidates.push(std::path::PathBuf::from(&appdata).join("com.cloudsync.app").join("daemon.log"));
-        candidates.push(std::path::PathBuf::from(&appdata).join("CloudSync").join("daemon.log"));
-        candidates.push(std::path::PathBuf::from(&appdata).join("CloudSync").join("logs").join("daemon.log"));
-    }
-    candidates.push(std::path::PathBuf::from("daemon.log"));
-    if let Ok(temp) = std::env::var("TEMP") {
-        candidates.push(std::path::PathBuf::from(temp).join("daemon.log"));
-    }
-
-    for c in &candidates {
-        if c.exists() {
-            return c.to_string_lossy().to_string();
-        }
-    }
-
-    candidates
-        .into_iter()
-        .next()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "daemon.log".to_string())
-}
+pub use cloud_sync_std::paths::{
+    find_daemon_binary, get_offline_log_path, resolve_config_file_path,
+};
 
 /// HTTP Endpoint: Returns the current status of the daemon.
 pub async fn api_status(State(client): State<Arc<dyn DaemonClientPort>>) -> impl IntoResponse {
@@ -219,43 +122,7 @@ pub async fn api_start() -> impl IntoResponse {
 
     println!("Starting cloud_sync_daemon with config: {}", config_file);
 
-    let daemon_exe_name = if cfg!(target_os = "windows") {
-        "cloud_sync_daemon.exe"
-    } else {
-        "cloud_sync_daemon"
-    };
-
-    let mut daemon_bin_path = None;
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(parent) = current_exe.parent() {
-            let path = parent.join(daemon_exe_name);
-            if path.exists() {
-                daemon_bin_path = Some(path);
-            }
-        }
-    }
-    if daemon_bin_path.is_none() {
-        let path = std::path::Path::new(daemon_exe_name);
-        if path.exists() {
-            daemon_bin_path = Some(path.to_path_buf());
-        }
-    }
-    if daemon_bin_path.is_none() {
-        let candidate = std::path::Path::new("target")
-            .join("debug")
-            .join(daemon_exe_name);
-        if candidate.exists() {
-            daemon_bin_path = Some(candidate);
-        }
-    }
-    if daemon_bin_path.is_none() {
-        let candidate = std::path::Path::new("target")
-            .join("release")
-            .join(daemon_exe_name);
-        if candidate.exists() {
-            daemon_bin_path = Some(candidate);
-        }
-    }
+    let daemon_bin_path = find_daemon_binary();
 
     let mut cmd = if let Some(bin_path) = daemon_bin_path {
         println!("Spawning daemon binary: {:?}", bin_path);

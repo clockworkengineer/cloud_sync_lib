@@ -1401,6 +1401,7 @@ dependencies = [
  "axum",
  "chrono",
  "cloud_sync_photos",
+ "cloud_sync_std",
  "futures-util",
  "serde",
  "serde_json",

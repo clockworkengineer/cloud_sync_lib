@@ -31,6 +31,35 @@ pub struct ProviderRootsConfig {
     pub smb_root: Option<PathBuf>,
 }
 
+impl ProviderRootsConfig {
+    /// Expands any tildes (`~`) in all configured root paths in-place.
+    pub fn expand_paths(&mut self) {
+        let expand = |opt: &mut Option<PathBuf>| {
+            if let Some(p) = opt.take() {
+                *opt = Some(crate::paths::expand_path(p));
+            }
+        };
+        expand(&mut self.watch_directory);
+        expand(&mut self.google_drive_root);
+        expand(&mut self.dropbox_root);
+        expand(&mut self.onedrive_root);
+        expand(&mut self.webdav_root);
+        expand(&mut self.s3_root);
+        expand(&mut self.sftp_root);
+        expand(&mut self.nextcloud_root);
+        expand(&mut self.box_root);
+        expand(&mut self.mega_root);
+        expand(&mut self.azure_blob_root);
+        expand(&mut self.gcs_root);
+        expand(&mut self.b2_root);
+        expand(&mut self.pcloud_root);
+        expand(&mut self.ipfs_root);
+        expand(&mut self.ftp_root);
+        expand(&mut self.http_root);
+        expand(&mut self.smb_root);
+    }
+}
+
 /// Shared configuration holding credentials for all supported storage backends.
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ProviderCredentialsConfig {

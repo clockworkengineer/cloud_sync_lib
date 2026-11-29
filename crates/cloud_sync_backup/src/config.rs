@@ -47,46 +47,13 @@ pub fn get_default_backup_config_path() -> std::path::PathBuf {
     }
 }
 
-fn expand_path(p: std::path::PathBuf) -> std::path::PathBuf {
-    let p_str = p.to_string_lossy();
-    if p_str.starts_with("~/") || p_str == "~" {
-        let home_dir = std::env::var("USERPROFILE")
-            .or_else(|_| std::env::var("HOME"))
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| std::env::temp_dir());
-        if p_str == "~" {
-            home_dir
-        } else {
-            home_dir.join(&p_str[2..])
-        }
-    } else {
-        p
-    }
-}
-
 pub async fn load_config(path: &str) -> Result<BackupConfig, Box<dyn std::error::Error>> {
     let config_path = Path::new(path);
     let content = tokio::fs::read_to_string(config_path).await?;
     let mut config: BackupConfig = toml::from_str(&content)?;
 
     // Expand tildes in all configured roots
-    config.roots.google_drive_root = config.roots.google_drive_root.map(expand_path);
-    config.roots.dropbox_root = config.roots.dropbox_root.map(expand_path);
-    config.roots.onedrive_root = config.roots.onedrive_root.map(expand_path);
-    config.roots.webdav_root = config.roots.webdav_root.map(expand_path);
-    config.roots.s3_root = config.roots.s3_root.map(expand_path);
-    config.roots.sftp_root = config.roots.sftp_root.map(expand_path);
-    config.roots.nextcloud_root = config.roots.nextcloud_root.map(expand_path);
-    config.roots.box_root = config.roots.box_root.map(expand_path);
-    config.roots.mega_root = config.roots.mega_root.map(expand_path);
-    config.roots.azure_blob_root = config.roots.azure_blob_root.map(expand_path);
-    config.roots.gcs_root = config.roots.gcs_root.map(expand_path);
-    config.roots.b2_root = config.roots.b2_root.map(expand_path);
-    config.roots.pcloud_root = config.roots.pcloud_root.map(expand_path);
-    config.roots.ipfs_root = config.roots.ipfs_root.map(expand_path);
-    config.roots.ftp_root = config.roots.ftp_root.map(expand_path);
-    config.roots.http_root = config.roots.http_root.map(expand_path);
-    config.roots.smb_root = config.roots.smb_root.map(expand_path);
+    config.roots.expand_paths();
 
     Ok(config)
 }
@@ -98,6 +65,7 @@ mod tests {
 
     #[test]
     fn test_expand_path() {
+        use cloud_sync_lib::paths::expand_path;
         let plain = std::path::PathBuf::from("/var/data");
         assert_eq!(expand_path(plain.clone()), plain);
 

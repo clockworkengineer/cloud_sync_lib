@@ -18,6 +18,7 @@ pub mod engine;
 pub mod metadata;
 pub mod models;
 pub mod organizer;
+pub mod service;
 
 pub use catalog::{
     InMemoryPhotoCatalogStore, JsonPhotoCatalogStore, PhotoCatalog, PhotoCatalogStore,
@@ -29,3 +30,4 @@ pub use models::{
     SearchFilter, TimelineGroup,
 };
 pub use organizer::{OrganizeStrategy, PhotoPathOrganizer};
+pub use service::{get_photos_catalog_path, get_photos_config_path, PhotosService};

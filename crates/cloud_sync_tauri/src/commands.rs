@@ -6,19 +6,33 @@ use tokio::sync::Mutex;
 
 pub type SharedDaemonState = Arc<Mutex<cloud_sync_daemon::DaemonState>>;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn send_daemon_cmd_raw(cmd: &str) -> Option<String> {
+    use cloud_sync_ui::client::DaemonClientPort;
+    let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
+    client.send_command(cmd).await.ok()
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn send_daemon_cmd_json(cmd: &str) -> Option<serde_json::Value> {
+    if let Some(raw) = send_daemon_cmd_raw(cmd).await {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            return Some(val);
+        }
+    }
+    None
+}
+
+
 #[tauri::command]
 pub async fn status(
     state: tauri::State<'_, SharedDaemonState>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("status").await {
-            let mut val = cloud_sync_ui::parser::parse_status(&raw);
-            val["daemon_running"] = serde_json::Value::Bool(true);
-            return Ok(val);
-        }
+    if let Some(raw) = send_daemon_cmd_raw("status").await {
+        let mut val = cloud_sync_ui::parser::parse_status(&raw);
+        val["daemon_running"] = serde_json::Value::Bool(true);
+        return Ok(val);
     }
 
     let lock = state.lock().await;
@@ -66,12 +80,8 @@ pub async fn status(
 #[tauri::command]
 pub async fn sync(state: tauri::State<'_, SharedDaemonState>) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("sync").await {
-            return Ok(serde_json::json!({ "status": raw.trim() }));
-        }
+    if let Some(raw) = send_daemon_cmd_raw("sync").await {
+        return Ok(serde_json::json!({ "status": raw.trim() }));
     }
 
     let state_clone = state.inner().clone();
@@ -136,12 +146,8 @@ pub async fn pause(
     state: tauri::State<'_, SharedDaemonState>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("pause").await {
-            return Ok(serde_json::json!({ "status": raw.trim() }));
-        }
+    if let Some(raw) = send_daemon_cmd_raw("pause").await {
+        return Ok(serde_json::json!({ "status": raw.trim() }));
     }
 
     let mut lock = state.lock().await;
@@ -154,12 +160,8 @@ pub async fn resume(
     state: tauri::State<'_, SharedDaemonState>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("resume").await {
-            return Ok(serde_json::json!({ "status": raw.trim() }));
-        }
+    if let Some(raw) = send_daemon_cmd_raw("resume").await {
+        return Ok(serde_json::json!({ "status": raw.trim() }));
     }
 
     let mut lock = state.lock().await;
@@ -170,11 +172,7 @@ pub async fn resume(
 #[tauri::command]
 pub async fn stop(state: tauri::State<'_, SharedDaemonState>) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        let _ = client.send_command("stop").await;
-    }
+    let _ = send_daemon_cmd_raw("stop").await;
 
     let mut lock = state.lock().await;
     lock.paused = true;
@@ -192,47 +190,8 @@ pub async fn start() -> Result<serde_json::Value, String> {
             return Ok(serde_json::json!({ "status": "already_running", "daemon_running": true }));
         }
 
-        let config_file = if std::path::Path::new(cloud_sync_ui::PRIVATE_CONFIG_FILE).exists() {
-            cloud_sync_ui::PRIVATE_CONFIG_FILE.to_string()
-        } else if std::path::Path::new(cloud_sync_ui::DEFAULT_CONFIG_FILE).exists() {
-            cloud_sync_ui::DEFAULT_CONFIG_FILE.to_string()
-        } else {
-            cloud_sync_ui::handlers::resolve_config_file_path()
-        };
-
-        let daemon_exe_name = if cfg!(target_os = "windows") {
-            "cloud_sync_daemon.exe"
-        } else {
-            "cloud_sync_daemon"
-        };
-
-        let mut daemon_bin_path = None;
-        if let Ok(current_exe) = std::env::current_exe() {
-            if let Some(parent) = current_exe.parent() {
-                let path = parent.join(daemon_exe_name);
-                if path.exists() {
-                    daemon_bin_path = Some(path);
-                }
-            }
-        }
-        if daemon_bin_path.is_none() {
-            let path = std::path::Path::new(daemon_exe_name);
-            if path.exists() {
-                daemon_bin_path = Some(path.to_path_buf());
-            }
-        }
-        if daemon_bin_path.is_none() {
-            let candidate = std::path::Path::new("target").join("release").join(daemon_exe_name);
-            if candidate.exists() {
-                daemon_bin_path = Some(candidate);
-            }
-        }
-        if daemon_bin_path.is_none() {
-            let candidate = std::path::Path::new("target").join("debug").join(daemon_exe_name);
-            if candidate.exists() {
-                daemon_bin_path = Some(candidate);
-            }
-        }
+        let config_file = cloud_sync_lib::paths::resolve_config_file_path();
+        let daemon_bin_path = cloud_sync_lib::paths::find_daemon_binary();
 
         let offline_log = cloud_sync_ui::get_offline_log_path();
 
@@ -288,12 +247,8 @@ pub async fn start() -> Result<serde_json::Value, String> {
 #[tauri::command]
 pub async fn reload() -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("reload").await {
-            return Ok(serde_json::json!({ "status": raw.trim() }));
-        }
+    if let Some(raw) = send_daemon_cmd_raw("reload").await {
+        return Ok(serde_json::json!({ "status": raw.trim() }));
     }
     Ok(serde_json::json!({ "status": "reloaded" }))
 }
@@ -770,15 +725,8 @@ pub async fn scan_duplicates(
     let subpath = remote_path.unwrap_or_default();
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        let cmd = format!("dedupe {}", subpath);
-        if let Ok(raw) = client.send_command(&cmd).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json(&format!("dedupe {}", subpath)).await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -813,15 +761,8 @@ pub async fn get_storage_analytics(
     let subpath = remote_path.unwrap_or_default();
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        let cmd = format!("stats {}", subpath);
-        if let Ok(raw) = client.send_command(&cmd).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json(&format!("stats {}", subpath)).await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -863,14 +804,9 @@ pub async fn get_remote_tree(
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
         let depth_str = max_depth.map(|d| format!(" {}", d)).unwrap_or_default();
-        let cmd = format!("tree {}{}", subpath, depth_str);
-        if let Ok(raw) = client.send_command(&cmd).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
+        if let Some(val) = send_daemon_cmd_json(&format!("tree {}{}", subpath, depth_str)).await {
+            return Ok(val);
         }
     }
 
@@ -911,14 +847,8 @@ pub async fn preview_sync(
     state: tauri::State<'_, SharedDaemonState>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("plan").await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json("plan").await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -962,14 +892,8 @@ pub async fn list_trash_versions(
     state: tauri::State<'_, SharedDaemonState>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("trash_list").await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json("trash_list").await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -993,15 +917,8 @@ pub async fn restore_trash_version(
     archive_id: String,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        let cmd = format!("trash_restore {}", archive_id);
-        if let Ok(raw) = client.send_command(&cmd).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json(&format!("trash_restore {}", archive_id)).await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -1096,15 +1013,8 @@ pub async fn create_cloud_snapshot(
     let snap_label = label.unwrap_or_else(|| "manual".to_string());
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        let cmd = format!("snapshot_create {}", snap_label);
-        if let Ok(raw) = client.send_command(&cmd).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json(&format!("snapshot_create {}", snap_label)).await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -1135,14 +1045,8 @@ pub async fn list_cloud_snapshots(
     state: tauri::State<'_, SharedDaemonState>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        if let Ok(raw) = client.send_command("snapshot_list").await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json("snapshot_list").await {
+        return Ok(val);
     }
 
     let s = state.lock().await;
@@ -1171,15 +1075,8 @@ pub async fn restore_cloud_snapshot(
     snapshot_id: String,
 ) -> Result<serde_json::Value, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        use cloud_sync_ui::client::DaemonClientPort;
-        let client = cloud_sync_ui::TcpDaemonClient::new(cloud_sync_ui::get_daemon_control_addr());
-        let cmd = format!("snapshot_restore {}", snapshot_id);
-        if let Ok(raw) = client.send_command(&cmd).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                return Ok(val);
-            }
-        }
+    if let Some(val) = send_daemon_cmd_json(&format!("snapshot_restore {}", snapshot_id)).await {
+        return Ok(val);
     }
 
     let s = state.lock().await;

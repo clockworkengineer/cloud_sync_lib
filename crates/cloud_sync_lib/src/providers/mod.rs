@@ -702,16 +702,11 @@ impl BackendCredentials {
             _ => false,
         }
     }
-}
 
-/// Unified factory registry to build storage providers dynamically.
-pub struct BackendRegistry;
-
-impl BackendRegistry {
-    /// Dynamically instantiates a provider using its config credentials.
-    pub fn build(mut creds: BackendCredentials) -> Arc<dyn StorageBackend> {
-        #[allow(unreachable_patterns)]
-        match &mut creds {
+    /// Resolves any encrypted/secure credentials from the system keyring into this credential instance in-place.
+    #[allow(unreachable_patterns)]
+    pub fn resolve_secure_credentials(&mut self) {
+        match self {
             #[cfg(feature = "google_drive")]
             BackendCredentials::GoogleDrive(ref mut c) => {
                 c.client_secret =
@@ -806,6 +801,16 @@ impl BackendRegistry {
             }
             _ => {}
         }
+    }
+}
+
+/// Unified factory registry to build storage providers dynamically.
+pub struct BackendRegistry;
+
+impl BackendRegistry {
+    /// Dynamically instantiates a provider using its config credentials.
+    pub fn build(mut creds: BackendCredentials) -> Arc<dyn StorageBackend> {
+        creds.resolve_secure_credentials();
 
         match creds {
             #[cfg(feature = "google_drive")]
@@ -853,43 +858,7 @@ impl BackendRegistry {
         global_upload_limiter: Option<crate::rate_limit::TokenBucket>,
         global_download_limiter: Option<crate::rate_limit::TokenBucket>,
     ) -> Arc<dyn StorageBackend> {
-        let provider_name: &str = match &creds {
-            #[cfg(feature = "google_drive")]
-            BackendCredentials::GoogleDrive(_) => "Google Drive",
-            #[cfg(feature = "dropbox")]
-            BackendCredentials::Dropbox(_) => "Dropbox",
-            #[cfg(feature = "onedrive")]
-            BackendCredentials::OneDrive(_) => "OneDrive",
-            #[cfg(feature = "webdav")]
-            BackendCredentials::WebDAV(_) => "WebDAV",
-            #[cfg(feature = "s3")]
-            BackendCredentials::S3(_) => "S3",
-            #[cfg(feature = "sftp")]
-            BackendCredentials::SFTP(_) => "SFTP",
-            #[cfg(feature = "nextcloud")]
-            BackendCredentials::Nextcloud(_) => "Nextcloud",
-            #[cfg(feature = "box")]
-            BackendCredentials::Box(_) => "Box",
-            #[cfg(feature = "mega")]
-            BackendCredentials::Mega(_) => "MEGA",
-            #[cfg(feature = "azure_blob")]
-            BackendCredentials::AzureBlob(_) => "Azure Blob",
-            #[cfg(feature = "gcs")]
-            BackendCredentials::GCS(_) => "GCS",
-            #[cfg(feature = "b2")]
-            BackendCredentials::B2(_) => "B2",
-            #[cfg(feature = "pcloud")]
-            BackendCredentials::PCloud(_) => "pCloud",
-            #[cfg(feature = "ipfs")]
-            BackendCredentials::IPFS(_) => "IPFS",
-            #[cfg(feature = "ftp")]
-            BackendCredentials::FTP(_) => "FTP",
-            #[cfg(feature = "http")]
-            BackendCredentials::HTTP(_) => "HTTP",
-            #[cfg(feature = "smb")]
-            BackendCredentials::SMB(_) => "SMB",
-            _ => unreachable!(),
-        };
+        let provider_name = creds.display_name();
 
         let sync_mode = creds.sync_mode();
         let max_upload_rate = creds.max_upload_rate();

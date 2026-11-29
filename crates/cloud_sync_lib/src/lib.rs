@@ -54,6 +54,7 @@ pub use cloud_sync_core::path;
 pub use cloud_sync_core::state;
 pub use cloud_sync_std::checksum;
 pub use cloud_sync_std::ignore;
+pub use cloud_sync_std::paths;
 
 pub use cloud_sync_core::{
     ChecksumOps, Clock, ConflictPolicy, DirectoryLister, FileState, FileSystem, FolderOps,
