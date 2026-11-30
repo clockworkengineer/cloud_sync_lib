@@ -136,3 +136,85 @@ pub async fn api_photos_get_stats() -> impl IntoResponse {
         })).into_response(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloud_sync_photos::organizer::OrganizeStrategy;
+
+    #[tokio::test]
+    async fn test_photos_handlers_direct() {
+        let temp_dir = std::env::temp_dir().join(format!("test_ui_photos_{}", std::process::id()));
+        let src_dir = temp_dir.join("src");
+        let dest_dir = temp_dir.join("dest");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dest_dir).unwrap();
+
+        std::env::set_var("CLOUDSYNC_PHOTOS_DIR", &temp_dir);
+
+        let mut cfg = PhotosConfig::default();
+        cfg.source_folder = src_dir.to_str().unwrap().to_string();
+        cfg.destination_folder = "photos".to_string();
+        cfg.destination_provider = "local".to_string();
+        cfg.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
+        cfg.strategy = OrganizeStrategy::Flat;
+        cfg.save_to_file(&temp_dir.join("photos_config.toml")).unwrap();
+
+        // 1. Get config
+        let resp = api_photos_get_config().await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 2. Save config
+        let resp = api_photos_save_config(Json(cfg.clone())).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 3. Sync
+        let resp = api_photos_sync().await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 4. Timeline
+        let resp = api_photos_get_timeline().await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 5. Albums
+        let resp = api_photos_get_albums().await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 6. Create album
+        let resp = api_photos_create_album(Json(CreateAlbumRequest {
+            name: "Trip".into(),
+            description: Some("Vacation".into()),
+        })).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 7. Add to album
+        let resp = api_photos_add_to_album(Json(AddToAlbumRequest {
+            album_id: "album_id".into(),
+            item_ids: vec!["item1".into()],
+        })).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 8. Toggle favorite
+        let resp = api_photos_toggle_favorite(Json(ToggleFavoriteRequest {
+            item_id: "item1".into(),
+        })).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 9. Search
+        let resp = api_photos_search(Query(PhotosSearchQuery {
+            query: Some("photo".into()),
+            camera: None,
+            favorite_only: false,
+            start_date: None,
+            end_date: None,
+        })).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 10. Stats
+        let resp = api_photos_get_stats().await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        std::env::remove_var("CLOUDSYNC_PHOTOS_DIR");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+}

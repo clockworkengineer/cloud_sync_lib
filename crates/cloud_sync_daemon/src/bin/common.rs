@@ -133,3 +133,78 @@ macro_rules! define_verifier_binary {
 
 #[allow(dead_code)]
 fn main() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use cloud_sync_lib::{StorageBackend, StorageError, StorageItem};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use std::time::SystemTime;
+
+    struct TestBackend {
+        files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    }
+
+    #[async_trait]
+    impl StorageBackend for TestBackend {
+        fn name(&self) -> &str {
+            "TestMock"
+        }
+
+        async fn upload(&self, local_path: &Path, remote_path: &str) -> Result<(), StorageError> {
+            let data = std::fs::read(local_path).map_err(StorageError::Io)?;
+            self.files.lock().unwrap().insert(remote_path.to_string(), data);
+            Ok(())
+        }
+
+        async fn download(&self, remote_path: &str, local_path: &Path) -> Result<(), StorageError> {
+            let files = self.files.lock().unwrap();
+            if let Some(data) = files.get(remote_path) {
+                std::fs::write(local_path, data).map_err(StorageError::Io)?;
+                Ok(())
+            } else {
+                Err(StorageError::NotFound("Not found".into()))
+            }
+        }
+
+        async fn delete(&self, remote_path: &str) -> Result<(), StorageError> {
+            self.files.lock().unwrap().remove(remote_path);
+            Ok(())
+        }
+
+        async fn list(&self, _prefix: &str) -> Result<Vec<StorageItem>, StorageError> {
+            let files = self.files.lock().unwrap();
+            let items = files
+                .iter()
+                .map(|(k, v)| StorageItem {
+                    path: std::path::PathBuf::from(k),
+                    size: v.len() as u64,
+                    modified: SystemTime::now(),
+                    is_dir: false,
+                    checksum: None,
+                    permissions: None,
+                })
+                .collect();
+            Ok(items)
+        }
+    }
+
+    #[test]
+    fn test_resolve_config_file() {
+        let p = resolve_config_file();
+        assert!(!p.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_run_connection_diagnostics_success() {
+        let backend = TestBackend {
+            files: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let temp_filename = format!("test_diag_{}.tmp", std::process::id());
+        let res = run_connection_diagnostics(&backend, &temp_filename).await;
+        assert!(res.is_ok());
+        assert!(!Path::new(&temp_filename).exists());
+    }
+}

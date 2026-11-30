@@ -171,5 +171,57 @@ mod tests {
         let tilde_sub = PathBuf::from("~/documents/file.txt");
         let expanded_sub = expand_path(&tilde_sub);
         assert_ne!(expanded_sub, tilde_sub);
+
+        let tilde_win = PathBuf::from(r"~\documents\file.txt");
+        let expanded_win = expand_path(&tilde_win);
+        assert_ne!(expanded_win, tilde_win);
+    }
+
+    #[test]
+    fn test_resolve_config_file_path() {
+        let path = resolve_config_file_path();
+        assert!(!path.is_empty());
+
+        std::env::set_var("CLOUDSYNC_CONFIG_PATH", "Cargo.toml");
+        assert_eq!(resolve_config_file_path(), "Cargo.toml");
+        std::env::remove_var("CLOUDSYNC_CONFIG_PATH");
+    }
+
+    #[test]
+    fn test_get_offline_log_path() {
+        std::env::set_var("CLOUDSYNC_LOG_PATH", "Cargo.toml");
+        assert_eq!(get_offline_log_path(), "Cargo.toml");
+        std::env::remove_var("CLOUDSYNC_LOG_PATH");
+
+        let log = get_offline_log_path();
+        assert!(!log.is_empty());
+
+        // Test with custom config file containing log_file
+        let temp = std::env::temp_dir().join(format!("test_cfg_{}.toml", std::process::id()));
+        let custom_log = std::env::temp_dir().join(format!("test_custom_{}.log", std::process::id()));
+        let _ = std::fs::write(&custom_log, "log");
+        let content = format!("log_file = \"{}\"\n", custom_log.display());
+        let _ = std::fs::write(&temp, content);
+
+        std::env::set_var("CLOUDSYNC_CONFIG_PATH", &temp);
+        let resolved_log = get_offline_log_path();
+        assert_eq!(resolved_log, custom_log.to_string_lossy());
+        std::env::remove_var("CLOUDSYNC_CONFIG_PATH");
+        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(&custom_log);
+    }
+
+    #[test]
+    fn test_resolve_config_file_path_branches() {
+        // Non-existent CLOUDSYNC_CONFIG_PATH
+        std::env::set_var("CLOUDSYNC_CONFIG_PATH", "non_existent_file_xyz_123.toml");
+        let res = resolve_config_file_path();
+        assert_ne!(res, "non_existent_file_xyz_123.toml");
+        std::env::remove_var("CLOUDSYNC_CONFIG_PATH");
+    }
+
+    #[test]
+    fn test_find_daemon_binary() {
+        let _ = find_daemon_binary();
     }
 }

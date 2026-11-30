@@ -406,4 +406,130 @@ mod tests {
             other => panic!("expected DeleteRemote, got {:?}", other),
         }
     }
+
+    #[test]
+    fn test_sync_planner_remote_deletion() {
+        let watch_dir = Path::new("/sync");
+        let mut local_tree = HashMap::new();
+        local_tree.insert("del.txt".into(), make_scanned(80, 1000, Some("h_del")));
+        let remote_tree = HashMap::new(); // deleted remotely
+
+        let mut base_state = SyncState::default();
+        base_state.files.insert(
+            "del.txt".into(),
+            cloud_sync_lib::FileState {
+                size: 80,
+                local_modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000),
+                remote_modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000),
+                is_dir: Some(false),
+                checksum: Some("h_del".into()),
+                permissions: Some(0o644),
+            },
+        );
+
+        let plan = SyncPlanner::plan(
+            "test_backend",
+            StorageCapabilities::from_bits_truncate(0),
+            watch_dir,
+            &local_tree,
+            &remote_tree,
+            &base_state,
+            SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),
+            ConflictPolicy::RenameLocal,
+        );
+
+        assert_eq!(plan.action_count(), 1);
+        match &plan.actions[0] {
+            SyncAction::DeleteLocal { local_path } => {
+                assert_eq!(local_path, &watch_dir.join("del.txt"));
+            }
+            other => panic!("expected DeleteLocal, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_sync_planner_identical_files_no_action() {
+        let watch_dir = Path::new("/sync");
+        let mut local_tree = HashMap::new();
+        local_tree.insert("same.txt".into(), make_scanned(100, 1000, Some("h_same")));
+        let mut remote_tree = HashMap::new();
+        remote_tree.insert("same.txt".into(), make_scanned(100, 1000, Some("h_same")));
+
+        let mut base_state = SyncState::default();
+        base_state.files.insert(
+            "same.txt".into(),
+            cloud_sync_lib::FileState {
+                size: 100,
+                local_modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000),
+                remote_modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000),
+                is_dir: Some(false),
+                checksum: Some("h_same".into()),
+                permissions: Some(0o644),
+            },
+        );
+
+        let plan = SyncPlanner::plan(
+            "test_backend",
+            StorageCapabilities::from_bits_truncate(0),
+            watch_dir,
+            &local_tree,
+            &remote_tree,
+            &base_state,
+            SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),
+            ConflictPolicy::RenameLocal,
+        );
+
+        assert_eq!(plan.action_count(), 0);
+    }
+
+    #[test]
+    fn test_sync_planner_one_way_modes() {
+        let watch_dir = Path::new("/sync");
+        let mut local_tree = HashMap::new();
+        local_tree.insert("local_only.txt".into(), make_scanned(50, 1000, Some("h_local")));
+        let mut remote_tree = HashMap::new();
+        remote_tree.insert("remote_only.txt".into(), make_scanned(60, 1000, Some("h_remote")));
+        let base_state = SyncState::default();
+
+        // OneWay should only upload from local to remote, not download additions from remote
+        let upload_plan = SyncPlanner::plan(
+            "test_backend",
+            StorageCapabilities::from_bits_truncate(0),
+            watch_dir,
+            &local_tree,
+            &remote_tree,
+            &base_state,
+            SyncPolicy::new(cloud_sync_lib::SyncMode::OneWay),
+            ConflictPolicy::RenameLocal,
+        );
+        assert_eq!(upload_plan.action_count(), 1);
+        assert!(matches!(upload_plan.actions[0], SyncAction::Upload { .. }));
+
+        // OneWayNoDeletions should not plan deletions
+        let mut base_with_del = SyncState::default();
+        base_with_del.files.insert(
+            "deleted_local.txt".into(),
+            cloud_sync_lib::FileState {
+                size: 30,
+                local_modified: SystemTime::UNIX_EPOCH,
+                remote_modified: SystemTime::UNIX_EPOCH,
+                is_dir: Some(false),
+                checksum: None,
+                permissions: None,
+            },
+        );
+        let mut rem = HashMap::new();
+        rem.insert("deleted_local.txt".into(), make_scanned(30, 0, None));
+        let no_del_plan = SyncPlanner::plan(
+            "test_backend",
+            StorageCapabilities::from_bits_truncate(0),
+            watch_dir,
+            &HashMap::new(),
+            &rem,
+            &base_with_del,
+            SyncPolicy::new(cloud_sync_lib::SyncMode::OneWayNoDeletions),
+            ConflictPolicy::RenameLocal,
+        );
+        assert_eq!(no_del_plan.action_count(), 0);
+    }
 }

@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
     let args = Cli::parse();
+    run_cli(args).await
+}
 
+pub async fn run_cli(args: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let config_path = PathBuf::from(&args.config);
     let config = if config_path.exists() {
         PhotosConfig::load_from_file(&config_path).unwrap_or_else(|_| PhotosConfig::default())
@@ -229,4 +232,162 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloud_sync_photos::cli::*;
+    use cloud_sync_photos::organizer::OrganizeStrategy;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn test_run_cli_all_commands() {
+        let temp = tempdir().unwrap();
+        let src_dir = temp.path().join("source");
+        let dest_dir = temp.path().join("dest");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+
+        // create fake photo
+        fs::write(src_dir.join("pic1.jpg"), b"fake jpeg content").unwrap();
+
+        let cfg_path = temp.path().join("test_photos_cfg.toml");
+        let cat_path = temp.path().join("test_catalog.json");
+
+        let mut cfg = PhotosConfig::default();
+        cfg.source_folder = src_dir.to_str().unwrap().to_string();
+        cfg.destination_folder = "photos".to_string();
+        cfg.destination_provider = "local".to_string();
+        cfg.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
+        cfg.strategy = OrganizeStrategy::Flat;
+        cfg.save_to_file(&cfg_path).unwrap();
+
+        let cfg_str = cfg_path.to_str().unwrap().to_string();
+        let cat_str = cat_path.to_str().unwrap().to_string();
+
+        // 1. Sync
+        let sync_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Sync(SyncArgs { source: None, destination: None }),
+        };
+        assert!(run_cli(sync_cli).await.is_ok());
+
+        // 2. Stats
+        let stats_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Stats,
+        };
+        assert!(run_cli(stats_cli).await.is_ok());
+
+        // 3. Timeline
+        let timeline_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Timeline,
+        };
+        assert!(run_cli(timeline_cli).await.is_ok());
+
+        // 3b. List
+        let list_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::List(ListArgs {
+                limit: 10,
+                favorites_only: false,
+            }),
+        };
+        assert!(run_cli(list_cli).await.is_ok());
+
+        // 4. Albums - Create
+        let album_create_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Album(AlbumArgs {
+                action: AlbumAction::Create {
+                    name: "Summer".into(),
+                    description: Some("Vacation".into()),
+                },
+            }),
+        };
+        assert!(run_cli(album_create_cli).await.is_ok());
+
+        // 5. Albums - List
+        let album_list_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Album(AlbumArgs {
+                action: AlbumAction::List,
+            }),
+        };
+        assert!(run_cli(album_list_cli).await.is_ok());
+
+        // 6. Albums - Add
+        let album_add_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Album(AlbumArgs {
+                action: AlbumAction::Add {
+                    album_id: "non-existent".into(),
+                    item_ids: vec!["item1".into()],
+                },
+            }),
+        };
+        assert!(run_cli(album_add_cli).await.is_ok());
+
+        // 7. Search
+        let search_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Search(SearchArgs {
+                query: Some("pic1".into()),
+                camera: None,
+                favorites_only: false,
+                start_date: Some("2026-01-01".into()),
+                end_date: Some("2026-12-31".into()),
+            }),
+        };
+        assert!(run_cli(search_cli).await.is_ok());
+
+        // 8. Favorite
+        let fav_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Favorite {
+                item_id: "non-existent".into(),
+            },
+        };
+        assert!(run_cli(fav_cli).await.is_ok());
+
+        // 9. Push & Pull catalog
+        let push_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::PushCatalog,
+        };
+        assert!(run_cli(push_cli).await.is_ok());
+
+        let pull_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::PullCatalog,
+        };
+        assert!(run_cli(pull_cli).await.is_ok());
+
+        // 10. Download
+        let dl_dest = temp.path().join("downloaded.jpg");
+        let dl_cli = Cli {
+            config: cfg_str.clone(),
+            catalog: cat_str.clone(),
+            command: Commands::Download {
+                item_id: "non-existent".into(),
+                output: dl_dest.to_str().unwrap().to_string(),
+            },
+        };
+        // Expected error since item does not exist
+        assert!(run_cli(dl_cli).await.is_err());
+    }
 }

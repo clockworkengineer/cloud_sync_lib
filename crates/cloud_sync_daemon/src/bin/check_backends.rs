@@ -39,3 +39,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_check_provider_sim() {
+        let creds = cloud_sync_lib::BackendCredentials::HTTP(cloud_sync_lib::HttpCredentials {
+            url: "http://127.0.0.1:9".to_string(),
+            username: None,
+            password: None,
+            bearer_token: None,
+            common: Default::default(),
+        });
+        let provider = cloud_sync_lib::BackendRegistry::build(creds);
+        check_provider("http", provider.as_ref()).await;
+    }
+}

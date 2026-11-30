@@ -52,6 +52,13 @@ impl ProcessLifecycle {
     }
 }
 
+impl Default for ProcessLifecycle {
+    fn default() -> Self {
+        let (tx, _rx) = tokio::sync::broadcast::channel(16);
+        Self::new(tx, false)
+    }
+}
+
 /// Manages active storage backends and runtime connection health (SRP).
 #[derive(Clone, Default)]
 pub struct BackendManager {
@@ -176,6 +183,30 @@ impl DaemonState {
             max_concurrency,
             ui_addr,
         }
+    }
+}
+
+impl Default for DaemonState {
+    fn default() -> Self {
+        let temp = std::env::temp_dir();
+        Self::new(
+            ProcessLifecycle::default(),
+            BackendManager::default(),
+            WorkspaceContext::new(
+                temp.clone(),
+                temp,
+                String::new(),
+                String::new(),
+                cloud_sync_lib::SyncIgnore::empty(),
+                None,
+            ),
+            crate::engine::conflict::ConflictManager::new(),
+            cloud_sync_lib::ConflictPolicy::default(),
+            None,
+            None,
+            4,
+            None,
+        )
     }
 }
 

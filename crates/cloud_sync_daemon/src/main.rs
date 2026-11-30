@@ -25,6 +25,10 @@ use watcher::handle_event;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw_args: Vec<String> = std::env::args().collect();
+    run_daemon_with_args(raw_args).await
+}
+
+pub async fn run_daemon_with_args(raw_args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let mut cli_log_file = None;
     let mut cli_state_dir: Option<PathBuf> = None;
     let mut config_file = if std::path::Path::new("private_config.toml").exists() {
@@ -685,4 +689,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_run_daemon_single_shot_dry_run() {
+        let temp = std::env::temp_dir().join(format!("test_daemon_run_{}", std::process::id()));
+        let watch_dir = temp.join("watch");
+        let state_dir = temp.join("state");
+        std::fs::create_dir_all(&watch_dir).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+
+        let cfg_file = temp.join("config.toml");
+        let content = format!(
+            r#"
+watch_directory = "{}"
+conflict_policy = "rename-local"
+[providers.local_sim]
+enabled = false
+"#,
+            watch_dir.to_string_lossy().replace('\\', "\\\\")
+        );
+        std::fs::write(&cfg_file, content).unwrap();
+
+        let args = vec![
+            "cloud_sync_daemon".to_string(),
+            cfg_file.to_string_lossy().to_string(),
+            "--state-dir".to_string(),
+            state_dir.to_string_lossy().to_string(),
+            "--control-addr".to_string(),
+            "127.0.0.1:0".to_string(),
+            "--dry-run".to_string(),
+            "--single-shot".to_string(),
+        ];
+
+        let res = run_daemon_with_args(args).await;
+        assert!(res.is_ok());
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 }

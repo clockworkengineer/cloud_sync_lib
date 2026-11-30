@@ -205,7 +205,11 @@ pub fn get_photos_catalog_path() -> PathBuf {
             return base.join("photos_catalog.json");
         }
     }
-    PathBuf::from("photos_catalog.json")
+    if let Ok(dir) = std::env::var("CLOUDSYNC_PHOTOS_DIR") {
+        PathBuf::from(dir).join("photos_catalog.json")
+    } else {
+        PathBuf::from("photos_catalog.json")
+    }
 }
 
 /// Helper to get or initialize the active PhotoLibrary.
@@ -349,5 +353,115 @@ impl PhotosService {
         }
 
         Ok(library.search(&filter).await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::organizer::OrganizeStrategy;
+    use crate::PhotosConfig;
+    use std::fs;
+
+    #[tokio::test]
+    async fn test_photos_service_and_default_implementation() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let photos_dir = temp_dir.path().join("photos_src");
+        let dest_dir = temp_dir.path().join("photos_dest");
+        fs::create_dir_all(&photos_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+
+        let cfg_path = temp_dir.path().join("photos_config.toml");
+        let cat_path = temp_dir.path().join("photos_catalog.json");
+
+        // Set env vars to isolate the test paths
+        std::env::set_var("CLOUDSYNC_PHOTOS_DIR", temp_dir.path());
+
+        let mut config = PhotosConfig::default();
+        config.source_folder = photos_dir.to_str().unwrap().to_string();
+        config.destination_folder = "photos_dest".to_string();
+        config.destination_provider = "local".to_string();
+        config.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
+        config.strategy = OrganizeStrategy::Flat;
+        config.save_to_file(&cfg_path).unwrap();
+
+        let service = DefaultPhotosService::new();
+        
+        // Test config retrieval and save
+        let loaded = service.get_config().expect("get_config should succeed");
+        assert_eq!(loaded.source_folder, photos_dir.to_str().unwrap());
+        
+        service.save_config(loaded).await.expect("save_config should succeed");
+
+        // Test sync on empty folder
+        let sync_res = service.sync().await.expect("sync should succeed");
+        assert_eq!(sync_res.files_scanned, 0);
+
+        // Test stats
+        let stats = service.get_stats().await.expect("get_stats should succeed");
+        assert_eq!(stats.total_items, 0);
+
+        // Test timeline
+        let timeline = service.get_timeline().await.expect("get_timeline should succeed");
+        assert!(timeline.is_empty());
+
+        // Test albums operations
+        let initial_albums = service.get_albums().await.expect("get_albums should succeed");
+        let initial_count = initial_albums.len();
+
+        let album_id = service.create_album("Vacation 2026".into(), Some("Trip".into())).await.expect("create_album should succeed");
+        assert!(!album_id.is_empty());
+
+        let albums_after = service.get_albums().await.expect("get_albums should succeed");
+        assert_eq!(albums_after.len(), initial_count + 1);
+        assert!(albums_after.iter().any(|a| a.name == "Vacation 2026"));
+
+        let added = service.add_to_album(album_id.clone(), vec!["non-existent-id".into()]).await.expect("add_to_album");
+        assert!(added); // Album exists so update succeeds even if item ID is pending insertion
+
+        // Test toggle favorite
+        let fav = service.toggle_favorite("non-existent-id".into()).await.expect("toggle_favorite");
+        assert_eq!(fav, None);
+
+        // Test search
+        let results = service.search(Some("test".into()), None, false, Some("2026-01-01".into()), Some("2026-12-31".into())).await.expect("search");
+        assert!(results.is_empty());
+
+        // Test static PhotosService delegation
+        let static_cfg = PhotosService::get_config().expect("PhotosService::get_config");
+        assert_eq!(static_cfg.source_folder, photos_dir.to_str().unwrap());
+        PhotosService::save_config(static_cfg).await.expect("PhotosService::save_config");
+        let static_stats = PhotosService::get_stats().await.expect("PhotosService::get_stats");
+        assert_eq!(static_stats.total_items, 0);
+        let static_timeline = PhotosService::get_timeline().await.expect("PhotosService::get_timeline");
+        assert!(static_timeline.is_empty());
+        let static_albums = PhotosService::get_albums().await.expect("PhotosService::get_albums");
+        let static_initial_count = static_albums.len();
+        let static_album_id = PhotosService::create_album("Summer".into(), None).await.expect("PhotosService::create_album");
+        assert!(!static_album_id.is_empty());
+        let static_albums_after = PhotosService::get_albums().await.expect("PhotosService::get_albums");
+        assert_eq!(static_albums_after.len(), static_initial_count + 1);
+        let _ = PhotosService::add_to_album(static_album_id, vec![]).await;
+        let _ = PhotosService::toggle_favorite("item1".into()).await;
+        let static_search = PhotosService::search(None, None, false, None, None).await.expect("PhotosService::search");
+        assert!(static_search.is_empty());
+        let static_sync = PhotosService::sync().await.expect("PhotosService::sync");
+        assert_eq!(static_sync.files_scanned, 0);
+
+        // Test missing source folder error
+        let mut invalid_cfg = config.clone();
+        invalid_cfg.source_folder = temp_dir.path().join("does_not_exist").to_str().unwrap().to_string();
+        invalid_cfg.save_to_file(&cfg_path).unwrap();
+        service.reset().await;
+        reset_photo_library().await;
+        let err_sync = service.sync().await;
+        assert!(err_sync.is_err());
+        let err_static = PhotosService::sync().await;
+        assert!(err_static.is_err());
+
+        // Cleanup
+        std::env::remove_var("CLOUDSYNC_PHOTOS_DIR");
+        let _ = fs::remove_file(cfg_path);
+        let _ = fs::remove_file(cat_path);
     }
 }

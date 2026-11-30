@@ -80,7 +80,6 @@ impl BoxProvider {
     }
 
     /// Configures custom endpoints, useful for mocking during tests.
-    #[cfg(test)]
     pub fn with_endpoints(mut self, auth_url: String, api_url: String, upload_url: String) -> Self {
         let callback: super::utils::TokenRefreshCallback =
             std::sync::Arc::new(|new_refresh_token: &str| {

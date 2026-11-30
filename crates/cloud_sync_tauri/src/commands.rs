@@ -555,4 +555,36 @@ mod tests {
         assert!(sanitized.dropbox_credentials.is_none());
         assert!(sanitized.s3_credentials.is_none());
     }
+
+    #[tokio::test]
+    async fn test_tauri_command_handlers() {
+        let _client: Arc<dyn DaemonClientPort> = Arc::new(cloud_sync_ui::client::MockDaemonClient::new(|cmd| {
+            match cmd {
+                "status" => Ok("Watch Dir: /sync\nBackends: [local (ok)]\nSyncing: false\nPaused: false".to_string()),
+                "sync" => Ok("Sync initiated".to_string()),
+                "pause" => Ok("Paused".to_string()),
+                "resume" => Ok("Resumed".to_string()),
+                "stop" => Ok("Stopped".to_string()),
+                "conflicts" => Ok(r#"[{"path":"file.txt","reason":"ModifiedBoth"}]"#.to_string()),
+                "logs 50" => Ok("log line 1\nlog line 2".to_string()),
+                "sync_plan" => Ok(r#"{"actions":[]}"#.to_string()),
+                "snapshot_list" => Ok("[]".to_string()),
+                _ => Ok("OK".to_string()),
+            }
+        }));
+
+        // Test get_config
+        let cfg = get_config().await;
+        assert!(cfg.is_ok());
+
+        // Test list directories
+        let list_res = list_directory(None).await;
+        assert!(list_res.is_ok());
+
+        // Test create directory
+        let temp = std::env::temp_dir().join(format!("test_tauri_mkdir_{}", std::process::id()));
+        let mkdir_res = create_directory(temp.to_str().unwrap().to_string()).await;
+        assert!(mkdir_res.is_ok());
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 }

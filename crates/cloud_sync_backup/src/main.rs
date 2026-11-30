@@ -175,6 +175,10 @@ async fn perform_backup<S: StorageBackend + ?Sized, D: StorageBackend + ?Sized>(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw_args: Vec<String> = std::env::args().collect();
+    run_backup_cli(raw_args).await
+}
+
+pub async fn run_backup_cli(raw_args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let mut log_file_path = None;
     let mut run_once = false;
     let mut snapshot_label: Option<String> = None;
@@ -390,5 +394,38 @@ mod tests {
             .await
             .expect("backup rerun succeeded");
         assert_eq!(count2, 0);
+    }
+
+    #[tokio::test]
+    async fn test_run_backup_cli_once() {
+        let temp = tempdir().unwrap();
+        let src_dir = temp.path().join("cli_source");
+        let dst_dir = temp.path().join("cli_dest");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::write(src_dir.join("test.txt"), b"cli backup test").unwrap();
+
+        let cfg_path = temp.path().join("backup.toml");
+        let content = format!(
+            r#"
+[backup]
+source_provider = "local"
+source_path = "{}"
+destination_provider = "local"
+destination_path = "{}"
+interval_mins = 60
+"#,
+            src_dir.to_string_lossy().replace('\\', "\\\\"),
+            dst_dir.to_string_lossy().replace('\\', "\\\\")
+        );
+        std::fs::write(&cfg_path, content).unwrap();
+
+        let args = vec![
+            "cloud_sync_backup".to_string(),
+            cfg_path.to_string_lossy().to_string(),
+            "--once".to_string(),
+        ];
+        let res = run_backup_cli(args).await;
+        assert!(res.is_ok());
     }
 }

@@ -64,3 +64,29 @@ impl DaemonRawCommandPort for CompositeDaemonClient {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloud_sync_daemon::DaemonState;
+
+    #[tokio::test]
+    async fn test_in_process_and_composite_daemon_client() {
+        let (tx, _rx) = mpsc::channel(1);
+        let state = Arc::new(Mutex::new(DaemonState::default()));
+        let in_proc = InProcessDaemonClient::new(state, tx);
+
+        // Test in-process command
+        let resp = in_proc.send_command("status").await.expect("in-process status");
+        assert!(resp.contains("Syncing:"));
+
+        // Test composite fallback to in-process when TCP fails
+        let composite = CompositeDaemonClient::new("127.0.0.1:59999", Some(in_proc));
+        let comp_resp = composite.send_command("status").await.expect("composite status fallback");
+        assert!(comp_resp.contains("Syncing:"));
+
+        // Test composite with no fallback when TCP fails
+        let no_fallback = CompositeDaemonClient::new("127.0.0.1:59999", None);
+        assert!(no_fallback.send_command("status").await.is_err());
+    }
+}

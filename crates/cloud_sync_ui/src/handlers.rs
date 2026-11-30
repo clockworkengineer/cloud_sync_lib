@@ -940,4 +940,75 @@ mod tests {
         .into_response();
         assert_eq!(snap_resp.status(), axum::http::StatusCode::OK);
     }
+
+    #[tokio::test]
+    async fn test_api_browse_mkdir_transfer_and_config() {
+        let client: Arc<dyn DaemonClientPort> = Arc::new(MockDaemonClient::new(|cmd| {
+            if cmd.starts_with("transfer") {
+                Ok(r#"{"status":"transferred","copied":1}"#.to_string())
+            } else if cmd == "reload" {
+                Ok("Reloaded".to_string())
+            } else {
+                Err(crate::client::DaemonClientError::CommandFailed("err".into()))
+            }
+        }));
+
+        // 1. Transfer
+        let transfer_resp = api_transfer(
+            State(client.clone()),
+            axum::Json(TransferRequest {
+                source: "gdrive".into(),
+                destination: "dropbox".into(),
+                remote_path: Some("docs".into()),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(transfer_resp.status(), axum::http::StatusCode::OK);
+
+        // 2. Browse with Real FileSystem on temp directory
+        let temp_dir = std::env::temp_dir().join(format!("test_ui_browse_{}", std::process::id()));
+        let sync_dir = temp_dir.join("sync");
+        std::fs::create_dir_all(&sync_dir).unwrap();
+        std::fs::write(sync_dir.join("file1.txt"), b"content").unwrap();
+        let fs = Arc::new(cloud_sync_core::RealFileSystem);
+
+        let browse_resp = api_browse(
+            axum::extract::Query(BrowseQuery {
+                path: Some(sync_dir.to_str().unwrap().into()),
+            }),
+            Some(axum::extract::Extension(fs.clone())),
+        )
+        .await
+        .into_response();
+        assert_eq!(browse_resp.status(), axum::http::StatusCode::OK);
+
+        // Browse non-existent path
+        let browse_missing = api_browse(
+            axum::extract::Query(BrowseQuery {
+                path: Some(temp_dir.join("non_existent_path").to_str().unwrap().into()),
+            }),
+            Some(axum::extract::Extension(fs.clone())),
+        )
+        .await
+        .into_response();
+        assert_eq!(browse_missing.status(), axum::http::StatusCode::NOT_FOUND);
+
+        // 3. Mkdir with FileSystem
+        let mkdir_resp = api_mkdir(
+            Some(axum::extract::Extension(fs.clone())),
+            axum::Json(MkdirRequest {
+                path: sync_dir.join("new_folder").to_str().unwrap().into(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(mkdir_resp.status(), axum::http::StatusCode::OK);
+
+        // 4. Config get
+        let cfg_resp = api_get_config().await.into_response();
+        assert!(cfg_resp.status() == axum::http::StatusCode::OK || cfg_resp.status() == axum::http::StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

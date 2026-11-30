@@ -313,5 +313,44 @@ mod tests {
             .unwrap();
         let restored_text = tokio::fs::read_to_string(&restored_path).await.unwrap();
         assert_eq!(restored_text, "version 3");
+
+        // Non-existent version restore error
+        let err_res = mgr.restore_version("non_existent_id", &restore_dir, None).await;
+        assert!(err_res.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_trash_manager_disabled_and_edge_cases() {
+        let temp_dir = tempdir().unwrap();
+        let trash_dir = temp_dir.path().join("trash_disabled");
+        let source_file = temp_dir.path().join("test.txt");
+
+        let disabled_mgr = TrashManager::new(VersioningConfig {
+            enabled: false,
+            trash_dir: trash_dir.clone(),
+            retention_days: 30,
+            max_versions_per_file: 5,
+        });
+
+        assert!(!disabled_mgr.is_enabled());
+        assert_eq!(disabled_mgr.trash_dir(), &trash_dir);
+
+        // Archiving when disabled returns None
+        let res = disabled_mgr.archive_file(&source_file).await.unwrap();
+        assert!(res.is_none());
+
+        // Cleanup expired when trash_dir doesn't exist
+        let purged = disabled_mgr.cleanup_expired().await.unwrap();
+        assert_eq!(purged, 0);
+
+        // Test parse_archive_name with non-matching strings
+        let (ts, orig) = TrashManager::parse_archive_name("invalid_file.txt");
+        assert_eq!(ts, "unknown");
+        assert_eq!(orig, "invalid_file.txt");
+
+        // Test default config
+        let def = VersioningConfig::default();
+        assert!(!def.enabled);
+        assert_eq!(def.retention_days, 30);
     }
 }
