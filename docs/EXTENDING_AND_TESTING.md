@@ -249,8 +249,33 @@ impl StorageBackend for AuditBackend {
 
 ---
 
-## 4. Contract Compliance Verification Suite
+## 4. Standardized Provider Builder Pattern (`impl_provider_builder!`)
 
+When adding a new cloud storage backend, use the `impl_provider_builder!` macro from `cloud_sync_lib` to automatically generate the standard fluent builder struct, timeout configurations, and HTTP client factory:
+
+```rust,no_run
+// In your provider module:
+use crate::impl_provider_builder;
+
+pub struct MyCloudProvider {
+    client: reqwest::Client,
+    credentials: MyCloudCredentials,
+}
+
+impl_provider_builder!(MyCloudProvider, MyCloudProviderBuilder, MyCloudCredentials);
+```
+
+This generates:
+- `MyCloudProvider::builder(credentials) -> MyCloudProviderBuilder`
+- `.with_timeout(Duration)`
+- `.with_custom_headers(HeaderMap)`
+- `.build() -> MyCloudProvider`
+
+---
+
+## 5. Contract Compliance & Offline Mock Testing
+
+### 5.1. Specification Compliance Suite
 Any new `StorageBackend` implementation can be validated against the formal contract compliance suite in `cloud_sync_core::testing`:
 
 ```rust,no_run
@@ -260,13 +285,12 @@ use std::sync::Arc;
 #[tokio::test]
 async fn test_provider_contract_compliance() {
     let backend = Arc::new(MemoryStorageBackend::new());
-    
-    // Runs automated assertions:
-    // 1. Path traversal rejection ('..', './')
-    // 2. Non-existent file download returning StorageError::NotFound
-    // 3. Roundtrip upload and download integrity check
-    // 4. Remote deletion cleanup
     verify_backend_compliance(backend).await.expect("Provider failed compliance test suite");
 }
 ```
+
+### 5.2. Wiremock REST Protocol Mock Testing
+For REST/HTTP cloud connectors, write offline integration tests in `crates/cloud_sync_lib/tests/provider_mock_tests.rs` using `wiremock` to simulate endpoints without live cloud accounts.
+
+For full instructions, recipes, and coverage workflows, see **[Testing and Mocking Guide](TESTING_AND_MOCKING_GUIDE.md)**.
 

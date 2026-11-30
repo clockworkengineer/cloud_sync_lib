@@ -13,7 +13,8 @@ It provides:
   - **Desktop (Sidecar or In-Process)**: Can run `cloud_sync_daemon` as a managed sidecar process or execute sync tasks in-process.
   - **Mobile (In-Process Sync)**: Android-compliant in-process engine running inside `tauri::async_runtime` without external process spawns or TCP loopback requirements.
 - **Embedded Web Dashboard**: Self-contained web interface bundled inside `dist/index.html` with responsive mobile layout and viewport safe-area support.
-- **Direct Tauri IPC Commands**: High-performance native bridge (`status`, `sync`, `pause`, `resume`, `conflicts`, `resolve_conflict`) with graceful fallback to HTTP `/api` endpoints on desktop.
+- **Direct Tauri IPC Commands**: High-performance native bridge (`status`, `sync`, `pause`, `resume`, `conflicts`, `resolve_conflict`, and Photos Hub IPC endpoints `photos_*`) with graceful fallback via `CompositeDaemonClient`.
+- **Dependency Inversion via `DaemonClientPort`**: Decouples IPC command handlers from specific transport implementations using `CompositeDaemonClient` (attempts TCP socket, falls back to `InProcessDaemonClient`).
 - **Background Sync Scheduler**: Automated in-process sync passes every 30 seconds when operating in mobile/in-process mode.
 - **Native Lifecycle**: System tray integration, startup persistence (auto-launch on boot), and native window frames.
 

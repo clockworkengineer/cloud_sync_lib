@@ -283,3 +283,32 @@ async fn sync_file(client: &CloudSyncClient, local: &Path, remote: &str) {
 }
 ```
 
+---
+
+## 9. Subsystem Client Abstractions (DIP)
+
+### 9.1. Daemon Client Port (`DaemonClientPort`)
+For applications (GUI, CLI, or web servers) communicating with the synchronization daemon, use the `DaemonClientPort` trait abstraction from `cloud_sync_ui::client`:
+
+```rust,no_run
+use cloud_sync_ui::client::{DaemonClientPort, TcpDaemonClient, MockDaemonClient};
+use std::sync::Arc;
+
+let client: Arc<dyn DaemonClientPort> = Arc::new(TcpDaemonClient::new("127.0.0.1:8081".parse().unwrap()));
+let status_text = client.status().await?;
+```
+
+In Tauri desktop and mobile shells (`cloud_sync_tauri`), `CompositeDaemonClient` attempts communication with an existing background daemon socket, falling back seamlessly to an in-process daemon engine if the daemon is offline.
+
+### 9.2. Photos Service Port (`PhotosServicePort`)
+For interacting with the media management engine:
+```rust,no_run
+use cloud_sync_photos::service::{PhotosServicePort, DefaultPhotosService};
+use std::sync::Arc;
+
+let service: Arc<dyn PhotosServicePort> = Arc::new(DefaultPhotosService::new(config, catalog));
+let stats = service.get_stats().await?;
+println!("Total indexed photos: {}", stats.total_photos);
+```
+
+

@@ -6,6 +6,7 @@
 
 ## Key Features
 
+- **Decoupled SOLID Architecture**: Clean separation between metadata extraction (`MetadataExtractor`), target directory formatting (`PathOrganizer`, `OrganizeStrategy`), catalog database management (`CatalogRepository`), and the service facade (`DefaultPhotosService`, `PhotosServicePort`).
 - **Pure-Rust EXIF & Media Metadata Extraction**: Extracts date taken (`DateTimeOriginal`), camera make & model, image dimensions, and GPS coordinates (`latitude`, `longitude`, `altitude`) without external C dependencies.
 - **Content-Addressable SHA-256 Deduplication**: Computes SHA-256 digests prior to upload so duplicate photos or videos across folders are never uploaded twice.
 - **Chronological Path Organization**:
@@ -23,6 +24,16 @@
 ```bash
 # Ingest and backup camera roll / folder
 cargo run --bin cloud_sync_photos -- sync --source "D:\DCIM\Camera"
+
+# Display library metrics & photo summary
+cargo run --bin cloud_sync_photos -- stats
+
+# Mark a media item as favorite
+cargo run --bin cloud_sync_photos -- favorite "sha256_hash_of_photo" --state true
+
+# Synchronize local catalog with remote cloud storage
+cargo run --bin cloud_sync_photos -- push-catalog
+cargo run --bin cloud_sync_photos -- pull-catalog
 
 # Chronological timeline feed grouped by Year and Month
 cargo run --bin cloud_sync_photos -- timeline

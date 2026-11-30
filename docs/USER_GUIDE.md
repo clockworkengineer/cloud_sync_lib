@@ -142,6 +142,16 @@ A specialized CLI tool for ingesting photos and videos, extracting pure-Rust EXI
 
 ### Command Line Interface
 ```bash
+# Display library metrics & photo summary
+cargo run --bin cloud_sync_photos -- stats
+
+# Mark an item as favorite
+cargo run --bin cloud_sync_photos -- favorite "photo_sha256_hash" --state true
+
+# Push / Pull metadata catalog with remote cloud
+cargo run --bin cloud_sync_photos -- push-catalog
+cargo run --bin cloud_sync_photos -- pull-catalog
+
 # Ingest and synchronize photos from a local camera roll / DCIM folder
 cargo run --bin cloud_sync_photos -- sync --source "D:\DCIM\Camera"
 
@@ -250,6 +260,10 @@ max_download_rate = 0
 
 ## 8. Additional Technical Documentation
 
+- 🏗️ [SOLID and DRY Architecture Guide](SOLID_AND_DRY_ARCHITECTURE.md)
+- 🧪 [Testing and Mocking Guide](TESTING_AND_MOCKING_GUIDE.md)
+- 🌐 [REST API Reference (:8082)](REST_API_REFERENCE.md)
+- 📊 [Code Coverage Report](CODE_COVERAGE.md)
 - 📸 [Google Photos Equivalence Hub Guide](PHOTOS_HUB.md)
 - 🔀 [Virtual Backends & Middleware Layers Guide](VIRTUAL_BACKENDS_AND_LAYERS.md)
 - 🧰 [Operational Tools & Disaster Recovery Guide](OPERATIONAL_TOOLS.md)

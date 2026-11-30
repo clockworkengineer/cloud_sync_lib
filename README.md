@@ -3,7 +3,7 @@
 [![CI](https://github.com/clockworkengineer/cloud_sync_lib/actions/workflows/ci.yml/badge.svg)](https://github.com/clockworkengineer/cloud_sync_lib/actions/workflows/ci.yml)
 [![Version: 0.4.0](https://img.shields.io/badge/version-0.4.0-orange.svg)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests: 96 Passed](https://img.shields.io/badge/tests-96%20passed-brightgreen.svg)](#3-run-workspace-tests)
+[![Tests: 128+ Passed](https://img.shields.io/badge/tests-128%2B%20passed-brightgreen.svg)](#setup--configuration)
 
 A high-performance, modular Rust workspace designed to watch local folders and synchronize file additions, modifications, and deletions in real-time across multiple cloud storage providers with 3-way synchronization, catalog isolation, and end-to-end observability.
 
@@ -91,8 +91,12 @@ For Android mobile architecture, permissions, and deployment workflows, see the 
 
 | Guide | Description |
 | :--- | :--- |
+| 🏗️ **[SOLID & DRY Architecture](docs/SOLID_AND_DRY_ARCHITECTURE.md)** | Deep-dive architectural patterns: SRP decoupled engines, OCP strategies, LSP harness, ISP traits, DIP ports, and DRY builder macros. |
+| 🧪 **[Testing & Mocking Guide](docs/TESTING_AND_MOCKING_GUIDE.md)** | Unit tests, contract verification, wiremock cloud provider REST mocking, and `cargo llvm-cov` code coverage workflows. |
+| 🌐 **[REST API Reference](docs/REST_API_REFERENCE.md)** | Complete HTTP REST and SSE specification for `cloud_sync_ui` (:8082) covering core sync and Photos Hub endpoints. |
+| 📊 **[Code Coverage Report](docs/CODE_COVERAGE.md)** | Verified coverage summary and detailed per-crate line/function metrics across all modules. |
 | 📖 **[User Guide](docs/USER_GUIDE.md)** | Step-by-step instructions for running the daemon, Web UI, Egui app, Photos CLI, and CLI commands. |
-| 🏗️ **[Architecture Guide](docs/ARCHITECTURE.md)** | Comprehensive 9-crate topology, layered middleware pipeline, state flow, and component interactions. |
+| 🏛️ **[Architecture Guide](docs/ARCHITECTURE.md)** | Comprehensive 9-crate topology, layered middleware pipeline, state flow, and component interactions. |
 | 📸 **[Photos Hub Guide](docs/PHOTOS_HUB.md)** | Google Photos equivalence engine, EXIF parsing, timeline organization, albums, and Android sync. |
 | 🔀 **[Virtual Backends & Layers](docs/VIRTUAL_BACKENDS_AND_LAYERS.md)** | `UnionBackend`, `ChunkerBackend`, `CompressionLayer` (`CLZ1`), `CacheLayer`, and middleware onion pipeline. |
 | 🧰 **[Operational Tools & Disaster Recovery](docs/OPERATIONAL_TOOLS.md)** | Direct cloud-to-cloud transfer, content-addressable snapshots, deduplication, analytics, and file versioning. |

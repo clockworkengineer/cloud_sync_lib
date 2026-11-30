@@ -4,15 +4,17 @@ A robust background synchronization daemon that watches local folders and orches
 
 ---
 
-## 1. Overview & How It Works
+## 1. Overview & Decoupled Engine Architecture
 
-1. **Filesystem Event Observation**: Monitors local directories using the `notify` cross-platform filesystem watcher.
-2. **Debounced Reconciliation**: Coalesces rapid filesystem event bursts to prevent duplicate transfers during large writes or unzips.
-3. **State Catalog Isolation**: Maintains 3-way state catalogs (`.sync_state_<backend>.bin` and `.bak`) inside an isolated `sync_state/` directory to prevent watcher loops and cloud pollution.
-4. **Non-Blocking Observability**: Emits tracing events to stdout and an asynchronous, non-blocking file sink (`daemon.log`), queryable via TCP `get_log` and HTTP `/api/logs`.
-5. **Decoupled TCP Control Socket**: Listens on `127.0.0.1:8081` for external orchestration by `cloud_sync_ui` and `cloud_sync_egui`.
-6. **Graceful Fallback**: Automatically switches to in-memory/disk simulation mode if provider credentials are placeholder or absent.
-7. **Security & Path Hygiene**: Rejects and sanitizes relative path traversal attempts (`..`, `./`, or absolute path injections).
+The daemon was refactored under Single Responsibility (SRP) principles, decoupling monolithic sync loops into independent, testable engine components:
+
+1. **`SyncPlanner`** (`src/engine/planner.rs`): Pure calculation engine that compares `local_tree`, `remote_tree`, and `base_state` to produce an immutable `SyncPlan` without executing I/O.
+2. **`PlanExecutor`** (`src/engine/executor.rs`): Executes scheduled file transfers, downloads, and deletions across thread pools.
+3. **`ConflictManager`** (`src/engine/conflict.rs`): Holds conflict states and executes resolution strategies (`keep-newer`, `keep-local`, `keep-remote`, `rename-local`, `rename-remote`).
+4. **`TrashManager`** (`src/engine/versioning.rs`): Staggered file versioning engine archiving older versions before overwrites and pruning expired revisions.
+5. **`StateRepository`** (`src/engine/state_repository.rs`): Manages binary `PostcardStateStore` (CSTX v1) catalog persistence with automatic `.bak` atomic crash recovery.
+6. **Filesystem Event Observation**: Monitors local directories using the `notify` cross-platform filesystem watcher with debounced event coalescing.
+7. **TCP Control Socket**: Listens on `127.0.0.1:8081` for external orchestration by `cloud_sync_ui`, `cloud_sync_tauri`, and `cloud_sync_egui`.
 
 ---
 

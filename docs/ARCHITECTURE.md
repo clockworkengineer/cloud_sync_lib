@@ -58,12 +58,12 @@ graph TD
 | **[`cloud_sync_core`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_core/README.md)** | Zero-dependency, `no_std`-compatible domain types, granular storage role traits, error taxonomy, `NormalizedPath` security newtype, and `StateStore` persistence trait. | `StorageBackend`, `StorageReader`, `StorageWriter`, `DirectoryLister`, `FolderOps`, `ServerSideOperations`, `ResumableUploader`, `NormalizedPath`, `StorageError`, `StorageItem`, `StorageCapabilities`, `StateStore`, `PostcardStateStore`, `JsonStateStore` |
 | **[`cloud_sync_std`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_std/README.md)** | Standard library utilities, non-blocking asynchronous cryptographic checksum hashers, and Ripgrep-based ignore pattern engine. | `compute_sha256`, `compute_md5`, `compute_crc32`, `SyncIgnore` |
 | **[`cloud_sync_lib`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_lib/README.md)** | High-level consumer client facade (`CloudSyncClient`), 17 concrete cloud storage providers, virtual backends (`UnionBackend`, `ChunkerBackend`, `EncryptedBackend`), composable middleware layers, zero-copy buffer pool, snapshot engine, deduplication, analytics, and cloud-to-cloud transfer. | `CloudSyncClient`, `CloudSyncBuilder`, `DynamicBackendRegistry`, `UnionBackend`, `ChunkerBackend`, `CompressionLayer`, `CacheLayer`, `RetryLayer`, `CircuitBreakerLayer`, `RateLimitLayer`, `MetricsLayer`, `LoggingLayer`, `SnapshotEngine`, `transfer_between_backends`, `BufferPool` |
-| **[`cloud_sync_daemon`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_daemon/README.md)** | Long-running OS daemon watching local directories with `notify`, 3-way synchronization orchestrator (`SyncPlanner`, `SyncExecutor`), rename/move detection (`RenameDetector`), staggered file versioning (`TrashManager`), and TCP control socket (`127.0.0.1:8081`). | `daemon::run`, `control::handle_control_command`, `SyncPlanner`, `SyncExecutor`, `RenameDetector`, `TrashManager`, `check_backends` CLI |
-| **[`cloud_sync_photos`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_photos/README.md)** | Self-contained Google Photos equivalence engine with pure-Rust EXIF metadata extraction, chronological timeline organization, SHA-256 deduplication, Haversine GPS search, virtual albums, and standalone CLI. | `PhotoLibrary`, `OrganizeStrategy`, `PhotoMetadata`, `ExifData`, `GeoLocation`, `SearchFilter`, `cloud_sync_photos` CLI |
-| **[`cloud_sync_backup`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_backup/README.md)** | Dedicated background service and CLI for unidirectional periodic or one-shot backups across all 17 storage providers with smart change detection. | `backup_main`, `BackupConfig`, `run_backup_pass` |
-| **[`cloud_sync_ui`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_ui/README.md)** | Decoupled Axum HTTP REST and Server-Sent Events (SSE) server listening on `:8082`, serving embedded SPA management dashboard and bridging web actions to daemon TCP socket. | `start_ui_server`, `UiState`, `/api/status`, `/api/events`, `/api/logs`, `/api/conflicts` |
+| **[`cloud_sync_daemon`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_daemon/README.md)** | Long-running OS daemon watching local directories with `notify`, decoupled 3-way synchronization orchestrator (`SyncPlanner`, `PlanExecutor`), conflict arbitration (`ConflictManager`), state persistence (`StateRepository`), rename/move detection (`RenameDetector`), staggered file versioning (`TrashManager`), and TCP control socket (`127.0.0.1:8081`). | `daemon::run`, `control::handle_control_command`, `SyncPlanner`, `PlanExecutor`, `ConflictManager`, `StateRepository`, `RenameDetector`, `TrashManager`, `check_backends` CLI |
+| **[`cloud_sync_photos`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_photos/README.md)** | Self-contained Google Photos equivalence engine with pure-Rust EXIF metadata extraction (`MetadataExtractor`), dynamic folder organization strategies (`PathOrganizer`, `OrganizeStrategy`), SQLite catalog transactions (`CatalogRepository`), high-level decoupled service facade (`DefaultPhotosService`, `PhotosServicePort`), and comprehensive standalone CLI. | `PhotoLibrary`, `PhotosServicePort`, `DefaultPhotosService`, `OrganizeStrategy`, `MetadataExtractor`, `CatalogRepository`, `PhotoMetadata`, `ExifData`, `GeoLocation`, `SearchFilter`, `cloud_sync_photos` CLI |
+| **[`cloud_sync_backup`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_backup/README.md)** | Dedicated background service and CLI for unidirectional periodic or one-shot backups across all 17 storage providers with smart change detection. | `backup_main`, `BackupConfig`, `run_backup_pass`, `run_backup_cli` |
+| **[`cloud_sync_ui`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_ui/README.md)** | Decoupled Axum HTTP REST and Server-Sent Events (SSE) server listening on `:8082`, serving embedded SPA management dashboard, exposing core sync endpoints and Photos Hub REST API (`/api/photos/*`), bridging web actions to daemon TCP socket or in-process engine. | `start_ui_server`, `UiState`, `/api/status`, `/api/events`, `/api/logs`, `/api/conflicts`, `/api/photos/*`, `photos_handlers` |
 | **[`cloud_sync_egui`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_egui/README.md)** | Native GPU-accelerated desktop GUI built on `egui` and `eframe` with 60 FPS update loop, Tokio background runtime, log viewer modal, and offline self-start. | `CloudSyncApp`, `run_native_gui` |
-| **[`cloud_sync_tauri`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_tauri/README.md)** | Cross-platform desktop and mobile (Android) application shell powered by Tauri 2.0, supporting both desktop sidecar management and mobile in-process sync. | Tauri IPC commands (`status`, `sync`, `pause`, `resume`, `conflicts`), mobile entry points, Photos Hub view |
+| **[`cloud_sync_tauri`](file:///C:/Projects/cloud_sync_lib/crates/cloud_sync_tauri/README.md)** | Cross-platform desktop and mobile (Android) application shell powered by Tauri 2.0, supporting `CompositeDaemonClient` fallback routing, in-process sync, Photos Hub IPC commands, and offline sidecar management. | Tauri IPC commands (`status`, `sync`, `pause`, `resume`, `conflicts`, `photos_*`), `CompositeDaemonClient`, `InProcessDaemonClient`, `DaemonClientPort` |
 
 ---
 
@@ -259,8 +259,26 @@ cloud_sync_lib/
 
 ---
 
+## SOLID & DRY Design Implementation
+
+The workspace architecture strictly embodies SOLID design principles and DRY patterns to ensure testability, modularity, and zero-coupling across backends:
+- **Single Responsibility (SRP)**: Distinct decoupled engines for sync planning (`SyncPlanner`), execution (`PlanExecutor`), conflict arbitration (`ConflictManager`), file versioning (`TrashManager`), and catalog persistence (`StateRepository`).
+- **Open/Closed (OCP)**: Pluggable photo organization strategies (`OrganizeStrategy`) and composable middleware layers (`StorageLayer`).
+- **Liskov Substitution (LSP)**: Contract compliance test harness (`verify_backend_compliance`) validating all 17 storage providers.
+- **Interface Segregation (ISP)**: Granular storage role traits (`ReadStorage`, `WriteStorage`, `StreamingStorage`, `ResumableStorage`, `MetadataStorage`).
+- **Dependency Inversion (DIP)**: Abstract IPC socket ports (`DaemonClientPort`), HTTP transport injection (`HttpTransport`), and authentication injection (`TokenProvider`).
+- **Don't Repeat Yourself (DRY)**: Declarative provider builder macro (`impl_provider_builder!`) eliminating boilerplate across all 17 backends.
+
+For the exhaustive engineering whitepaper, see **[SOLID and DRY Architecture in Cloud Sync](SOLID_AND_DRY_ARCHITECTURE.md)**.
+
+---
+
 ## Related Architectural References
 
+- 🏗️ [SOLID and DRY Architecture in Cloud Sync](SOLID_AND_DRY_ARCHITECTURE.md)
+- 🧪 [Testing and Mocking Guide](TESTING_AND_MOCKING_GUIDE.md)
+- 🌐 [REST API Reference (:8082)](REST_API_REFERENCE.md)
+- 📊 [Code Coverage Report](CODE_COVERAGE.md)
 - 📸 [Google Photos Equivalence Hub Guide](PHOTOS_HUB.md)
 - 🔀 [Virtual Backends & Middleware Layers Guide](VIRTUAL_BACKENDS_AND_LAYERS.md)
 - 🧰 [Operational Tools & Disaster Recovery Guide](OPERATIONAL_TOOLS.md)

@@ -47,11 +47,20 @@ The server listens by default on `http://127.0.0.1:8082`.
 | `POST` | `/api/reload` | Hot-reloads configuration files. | `reload` |
 | `POST` | `/api/clear` | Clears recent event history in dashboard memory. | (Internal state) |
 
-### 3.3 Conflict Resolution
+### 3.3 Conflict Resolution & Photos Hub
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/conflicts` | Returns active synchronization conflicts list. |
-| `POST` | `/api/conflicts/resolve` | Accepts JSON body `{ "path": "...", "resolution": "use_local" \| "use_remote" }` to resolve a conflict. |
+| `POST` | `/api/resolve_conflict` | Accepts JSON body `{ "path": "...", "resolution": "..." }` to resolve a conflict. |
+| `GET` / `POST` | `/api/photos/config` | Read or update Photos Hub source/destination folders and organization strategy. |
+| `POST` | `/api/photos/sync` | Trigger an automated photo ingest, deduplication, and backup pass. |
+| `GET` | `/api/photos/stats` | Photo library statistics (file counts, total size, albums). |
+| `GET` | `/api/photos/timeline` | Chronological photo timeline grouped by Year and Month. |
+| `GET` | `/api/photos/list` | Paginated photo items list (`?offset=0&limit=50`). |
+| `GET` / `POST` | `/api/photos/albums` | List or create virtual photo albums. |
+| `POST` | `/api/photos/search` | Multi-parameter search by date range, query, and favorites. |
+
+For complete schemas and payload examples, see the **[REST API Reference](../../docs/REST_API_REFERENCE.md)**.
 
 ---
 

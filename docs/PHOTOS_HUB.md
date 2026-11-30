@@ -13,28 +13,30 @@ graph TD
         android_roll[Android Camera Roll / Storage Access Framework]
     end
 
-    subgraph cloud_sync_photos [cloud_sync_photos Core Engine]
+    subgraph cloud_sync_photos [cloud_sync_photos Decoupled Engine]
+        service[DefaultPhotosService / PhotosServicePort Facade]
         scanner[Media Scanner & File Filter]
-        exif_engine[Pure-Rust EXIF & Metadata Parser]
+        exif_engine[MetadataExtractor Pure-Rust EXIF Engine]
         dedupe_calc[Content-Addressable SHA-256 Hasher]
-        organizer[Chronological Path Formatter]
-        catalog_mgr[Catalog & Index Manager (.photos_catalog.json)]
+        organizer[PathOrganizer & Dynamic OrganizeStrategy]
+        catalog_mgr[CatalogRepository SQLite & JSON Manager]
         search_engine[Multi-Criteria & Haversine GPS Search Engine]
     end
 
     subgraph Storage_Layer [Storage & Remote Backends]
-        local_catalog[(sync_state/photos_catalog.json)]
+        local_catalog[(sync_state/photos_catalog.json / SQLite)]
         remote_backend[Any StorageBackend: GDrive, S3, Nextcloud, Union, etc.]
     end
 
-    local_disk --> scanner
-    android_roll --> scanner
+    local_disk --> service
+    android_roll --> service
+    service --> scanner
     scanner --> exif_engine
     exif_engine --> dedupe_calc
     dedupe_calc --> organizer
     organizer --> catalog_mgr
     catalog_mgr <--> local_catalog
-    catalog_mgr <--> remote_backend
+    service <--> remote_backend
     search_engine --> catalog_mgr
 ```
 
@@ -115,6 +117,28 @@ cargo run --bin cloud_sync_photos -- sync
 
 # Sync specific camera card or DCIM folder
 cargo run --bin cloud_sync_photos -- sync --source "D:\DCIM\100EOSR5"
+```
+
+#### `stats` — Library Summary & Storage Metrics
+Displays total files, videos, aggregate size, and album counts:
+```bash
+cargo run --bin cloud_sync_photos -- stats
+```
+
+#### `favorite` — Star / Unstar Media Item
+Marks a photo or video as favorite by its hash ID:
+```bash
+cargo run --bin cloud_sync_photos -- favorite "sha256_hash_of_photo" --state true
+```
+
+#### `push-catalog` / `pull-catalog` — Sync Media Metadata
+Synchronizes the local catalog database with remote cloud storage for cross-device metadata parity:
+```bash
+# Push local catalog to remote storage
+cargo run --bin cloud_sync_photos -- push-catalog
+
+# Pull remote catalog to local system
+cargo run --bin cloud_sync_photos -- pull-catalog
 ```
 
 #### `timeline` — Display Chronological Feed
