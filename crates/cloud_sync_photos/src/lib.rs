@@ -30,4 +30,7 @@ pub use models::{
     SearchFilter, TimelineGroup,
 };
 pub use organizer::{OrganizeStrategy, PhotoPathOrganizer};
-pub use service::{get_photos_catalog_path, get_photos_config_path, PhotosService};
+pub use service::{
+    get_photos_catalog_path, get_photos_config_path, DefaultPhotosService, PhotosService,
+    PhotosServicePort,
+};

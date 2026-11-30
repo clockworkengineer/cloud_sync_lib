@@ -7,7 +7,10 @@ pub mod handlers;
 pub mod parser;
 pub mod photos_handlers;
 
-pub use client::{DaemonClientError, DaemonClientPort, MockDaemonClient, TcpDaemonClient};
+pub use client::{
+    DaemonClientError, DaemonClientPort, DaemonConflictPort, DaemonLifecyclePort,
+    DaemonRawCommandPort, DaemonTelemetryPort, MockDaemonClient, TcpDaemonClient,
+};
 pub use handlers::get_offline_log_path;
 
 use axum::{
@@ -48,6 +51,14 @@ pub fn get_daemon_control_addr() -> String {
 
 /// Builds an Axum router injected with the provided daemon client gateway port.
 pub fn build_router(client: Arc<dyn DaemonClientPort>) -> Router {
+    build_router_with_fs(client, Arc::new(cloud_sync_core::RealFileSystem))
+}
+
+/// Builds an Axum router injected with daemon client and filesystem port (DIP & IoC).
+pub fn build_router_with_fs(
+    client: Arc<dyn DaemonClientPort>,
+    fs: Arc<dyn cloud_sync_core::FileSystem>,
+) -> Router {
     Router::new()
         .route("/", get(serve_index))
         .route("/api/status", get(api_status))
@@ -90,6 +101,7 @@ pub fn build_router(client: Arc<dyn DaemonClientPort>) -> Router {
         .route("/api/photos/favorite", post(api_photos_toggle_favorite))
         .route("/api/photos/search", get(api_photos_search))
         .route("/api/photos/stats", get(api_photos_get_stats))
+        .layer(axum::Extension(fs))
         .layer(CorsLayer::permissive())
         .with_state(client)
 }

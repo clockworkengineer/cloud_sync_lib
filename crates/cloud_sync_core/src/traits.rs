@@ -217,6 +217,16 @@ pub trait ResumableUploader: Send + Sync {
     ) -> Result<Box<dyn ResumableUploadSession>, StorageError>;
 }
 
+/// Optional capability trait for inspecting whether a backend is operating in simulated mode (LSP).
+pub trait SimulationInspectable: Send + Sync {
+    fn is_simulated(&self) -> bool {
+        true
+    }
+    fn simulation_reason(&self) -> Option<String> {
+        None
+    }
+}
+
 #[async_trait::async_trait]
 pub trait FolderOps: Send + Sync {
     async fn create_folder(&self, remote_path: &str) -> Result<(), StorageError>;
@@ -433,24 +443,42 @@ pub trait StorageBackend: Send + Sync {
         Ok(())
     }
 
-    async fn rename(&self, _from: &str, _to: &str) -> Result<(), StorageError> {
-        Err(StorageError::Conflict(String::from("Rename not supported")))
+    async fn rename(&self, from: &str, to: &str) -> Result<(), StorageError> {
+        if let Some(ops) = self.as_server_side_ops() {
+            ops.rename(from, to).await
+        } else {
+            Err(StorageError::Conflict(String::from(
+                "Server-side rename not supported",
+            )))
+        }
     }
 
-    async fn copy(&self, _from: &str, _to: &str) -> Result<(), StorageError> {
-        Err(StorageError::Conflict(String::from("Copy not supported")))
+    async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {
+        if let Some(ops) = self.as_server_side_ops() {
+            ops.copy(from, to).await
+        } else {
+            Err(StorageError::Conflict(String::from(
+                "Server-side copy not supported",
+            )))
+        }
     }
 
     #[cfg(feature = "std")]
     async fn start_resumable_upload(
         &self,
-        _local_path: &Path,
-        _remote_path: &str,
-        _chunk_size: usize,
+        local_path: &Path,
+        remote_path: &str,
+        chunk_size: usize,
     ) -> Result<Box<dyn ResumableUploadSession>, StorageError> {
-        Err(StorageError::Conflict(String::from(
-            "Resumable upload not supported",
-        )))
+        if let Some(uploader) = self.as_resumable_uploader() {
+            uploader
+                .start_resumable_upload(local_path, remote_path, chunk_size)
+                .await
+        } else {
+            Err(StorageError::Conflict(String::from(
+                "Resumable upload not supported",
+            )))
+        }
     }
 
     #[cfg(feature = "std")]
@@ -474,14 +502,21 @@ pub trait StorageBackend: Send + Sync {
         Ok(None)
     }
 
-    /// Returns true if this backend is currently operating in local simulated mode or fallback.
-    fn is_simulated(&self) -> bool {
-        false
+    /// Accessor for simulation inspection capability adhering to LSP.
+    fn as_simulation_inspectable(&self) -> Option<&dyn SimulationInspectable> {
+        None
     }
 
-    /// Returns the reason or description if operating in simulated mode.
+    /// Returns true if this backend is currently operating in local simulated mode or fallback (LSP).
+    fn is_simulated(&self) -> bool {
+        self.as_simulation_inspectable()
+            .map_or(false, |s| s.is_simulated())
+    }
+
+    /// Returns the reason or description if operating in simulated mode (LSP).
     fn simulation_reason(&self) -> Option<String> {
-        None
+        self.as_simulation_inspectable()
+            .and_then(|s| s.simulation_reason())
     }
 }
 
@@ -548,6 +583,9 @@ impl<B: StorageBackend + ?Sized> StorageBackend for Box<B> {
         cursor: &str,
     ) -> Result<Option<(Vec<RemoteChange>, String)>, StorageError> {
         (**self).fetch_changes(cursor).await
+    }
+    fn as_simulation_inspectable(&self) -> Option<&dyn SimulationInspectable> {
+        (**self).as_simulation_inspectable()
     }
     fn is_simulated(&self) -> bool {
         (**self).is_simulated()
@@ -620,6 +658,9 @@ impl<B: StorageBackend + ?Sized> StorageBackend for std::sync::Arc<B> {
         cursor: &str,
     ) -> Result<Option<(Vec<RemoteChange>, String)>, StorageError> {
         (**self).fetch_changes(cursor).await
+    }
+    fn as_simulation_inspectable(&self) -> Option<&dyn SimulationInspectable> {
+        (**self).as_simulation_inspectable()
     }
     fn is_simulated(&self) -> bool {
         (**self).is_simulated()

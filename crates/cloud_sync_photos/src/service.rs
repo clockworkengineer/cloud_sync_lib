@@ -13,6 +13,167 @@ use tokio::sync::Mutex;
 /// Global cached photo library reference.
 static PHOTO_LIBRARY: Mutex<Option<Arc<PhotoLibrary>>> = Mutex::const_new(None);
 
+/// Injectable port for Photos operations (Dependency Inversion & IoC).
+#[async_trait::async_trait]
+pub trait PhotosServicePort: Send + Sync {
+    fn get_config(&self) -> Result<PhotosConfig, String>;
+    async fn save_config(&self, config: PhotosConfig) -> Result<(), String>;
+    async fn sync(&self) -> Result<PhotoSyncResult, String>;
+    async fn get_stats(&self) -> Result<LibraryStats, String>;
+    async fn get_timeline(&self) -> Result<Vec<TimelineGroup>, String>;
+    async fn get_albums(&self) -> Result<Vec<Album>, String>;
+    async fn create_album(&self, name: String, description: Option<String>) -> Result<String, String>;
+    async fn add_to_album(&self, album_id: String, item_ids: Vec<String>) -> Result<bool, String>;
+    async fn toggle_favorite(&self, item_id: String) -> Result<Option<bool>, String>;
+    async fn search(
+        &self,
+        query: Option<String>,
+        camera: Option<String>,
+        favorite_only: bool,
+        start_date: Option<String>,
+        end_date: Option<String>,
+    ) -> Result<Vec<MediaItem>, String>;
+}
+
+/// Default stateful implementation of [`PhotosServicePort`].
+#[derive(Default, Clone)]
+pub struct DefaultPhotosService {
+    library: Arc<Mutex<Option<Arc<PhotoLibrary>>>>,
+}
+
+impl DefaultPhotosService {
+    pub fn new() -> Self {
+        Self {
+            library: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    async fn get_or_init(&self, config: &PhotosConfig) -> Result<Arc<PhotoLibrary>, String> {
+        let mut lock = self.library.lock().await;
+        if let Some(ref lib) = *lock {
+            return Ok(lib.clone());
+        }
+
+        let backend =
+            instantiate_backend(&config.destination_provider, &config.provider_settings).await?;
+        let catalog_path = get_photos_catalog_path();
+        let library = Arc::new(
+            PhotoLibrary::new(
+                backend,
+                &config.destination_folder,
+                catalog_path,
+                config.strategy,
+            )
+            .await?,
+        );
+
+        *lock = Some(library.clone());
+        Ok(library)
+    }
+
+    pub async fn reset(&self) {
+        let mut lock = self.library.lock().await;
+        *lock = None;
+    }
+}
+
+#[async_trait::async_trait]
+impl PhotosServicePort for DefaultPhotosService {
+    fn get_config(&self) -> Result<PhotosConfig, String> {
+        PhotosService::get_config()
+    }
+
+    async fn save_config(&self, config: PhotosConfig) -> Result<(), String> {
+        let path = get_photos_config_path();
+        config.save_to_file(&path)?;
+        self.reset().await;
+        reset_photo_library().await;
+        Ok(())
+    }
+
+    async fn sync(&self) -> Result<PhotoSyncResult, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        let source = PathBuf::from(&config.source_folder);
+        if !source.exists() {
+            return Err(format!(
+                "Source photos folder does not exist: {}. On Android, verify DCIM access or camera permissions.",
+                config.source_folder
+            ));
+        }
+        library.sync_folder(&source).await
+    }
+
+    async fn get_stats(&self) -> Result<LibraryStats, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        Ok(library.get_stats().await)
+    }
+
+    async fn get_timeline(&self) -> Result<Vec<TimelineGroup>, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        Ok(library.get_timeline().await)
+    }
+
+    async fn get_albums(&self) -> Result<Vec<Album>, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        let cat = library.catalog();
+        let cat_lock = cat.read().await;
+        Ok(cat_lock.albums.values().cloned().collect())
+    }
+
+    async fn create_album(&self, name: String, description: Option<String>) -> Result<String, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        Ok(library.create_album(name, description).await)
+    }
+
+    async fn add_to_album(&self, album_id: String, item_ids: Vec<String>) -> Result<bool, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        Ok(library.add_to_album(&album_id, &item_ids).await)
+    }
+
+    async fn toggle_favorite(&self, item_id: String) -> Result<Option<bool>, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+        Ok(library.toggle_favorite(&item_id).await)
+    }
+
+    async fn search(
+        &self,
+        query: Option<String>,
+        camera: Option<String>,
+        favorite_only: bool,
+        start_date: Option<String>,
+        end_date: Option<String>,
+    ) -> Result<Vec<MediaItem>, String> {
+        let config = self.get_config()?;
+        let library = self.get_or_init(&config).await?;
+
+        let mut filter = SearchFilter {
+            query,
+            camera_model: camera,
+            favorite_only,
+            ..Default::default()
+        };
+        if let Some(ref s) = start_date {
+            if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+                filter.start_date = Some(Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).unwrap()));
+            }
+        }
+        if let Some(ref e) = end_date {
+            if let Ok(d) = NaiveDate::parse_from_str(e, "%Y-%m-%d") {
+                filter.end_date = Some(Utc.from_utc_datetime(&d.and_hms_opt(23, 59, 59).unwrap()));
+            }
+        }
+
+        Ok(library.search(&filter).await)
+    }
+}
+
 /// Resolves the storage path for photos configuration.
 pub fn get_photos_config_path() -> PathBuf {
     #[cfg(target_os = "android")]

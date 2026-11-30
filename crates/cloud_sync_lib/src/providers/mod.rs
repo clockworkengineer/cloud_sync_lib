@@ -645,6 +645,31 @@ impl BackendCredentials {
         }
     }
 
+    /// Checks if a provider name or alias matches this credential variant (OCP).
+    #[allow(unreachable_patterns)]
+    pub fn matches_name(&self, name: &str) -> bool {
+        let n = name.trim().to_lowercase().replace(['-', '_', ' '], "");
+        let d = self.display_name().to_lowercase().replace(['-', '_', ' '], "");
+        if n == d {
+            return true;
+        }
+        match self {
+            #[cfg(feature = "azure_blob")]
+            BackendCredentials::AzureBlob(_) => n == "azure" || n == "azureblob",
+            #[cfg(feature = "b2")]
+            BackendCredentials::B2(_) => n == "b2" || n == "backblaze" || n == "backblazeb2",
+            #[cfg(feature = "gcs")]
+            BackendCredentials::GCS(_) => n == "gcs" || n == "googlecloudstorage",
+            #[cfg(feature = "ftp")]
+            BackendCredentials::FTP(_) => n == "ftp" || n == "ftps",
+            #[cfg(feature = "http")]
+            BackendCredentials::HTTP(_) => n == "http" || n == "https",
+            #[cfg(feature = "smb")]
+            BackendCredentials::SMB(_) => n == "smb" || n == "cifs",
+            _ => false,
+        }
+    }
+
     /// Returns `true` if the primary credential secret/token still holds an unconfigured placeholder string (SRP & OCP).
     #[allow(unreachable_patterns, unused_variables)]
     pub fn has_placeholder_secret(&self) -> bool {

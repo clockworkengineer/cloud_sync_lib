@@ -1,6 +1,8 @@
 use alloc::boxed::Box;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 #[cfg(feature = "std")]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "std")]
 use std::time::SystemTime;
 
@@ -22,6 +24,15 @@ impl Clock for SystemClock {
     }
 }
 
+/// Directory entry item returned by [`FileSystem::read_dir`].
+#[cfg(feature = "std")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntryInfo {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+}
+
 /// Abstraction for filesystem operations enabling virtual/in-memory filesystem testing.
 #[cfg(feature = "std")]
 #[async_trait::async_trait]
@@ -31,6 +42,22 @@ pub trait FileSystem: Send + Sync {
     async fn remove_file(&self, path: &Path) -> Result<(), std::io::Error>;
     async fn remove_dir_all(&self, path: &Path) -> Result<(), std::io::Error>;
     async fn copy(&self, from: &Path, to: &Path) -> Result<u64, std::io::Error>;
+
+    /// Lists directory entries at the specified path (IoC / DIP).
+    async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntryInfo>, std::io::Error> {
+        let mut entries = Vec::new();
+        let mut reader = tokio::fs::read_dir(path).await?;
+        while let Some(entry) = reader.next_entry().await? {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_dir = entry.file_type().await.map_or(false, |ft| ft.is_dir());
+            entries.push(DirEntryInfo {
+                name,
+                path: entry.path(),
+                is_dir,
+            });
+        }
+        Ok(entries)
+    }
 }
 
 /// Real filesystem implementation using `tokio::fs`.

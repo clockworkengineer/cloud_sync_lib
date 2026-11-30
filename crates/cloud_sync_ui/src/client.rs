@@ -33,42 +33,79 @@ impl From<std::io::Error> for DaemonClientError {
     }
 }
 
-/// Abstract gateway port for communicating with the sync daemon (DIP).
+/// Granular port for transmitting raw control commands to the daemon (ISP).
 #[async_trait]
-pub trait DaemonClientPort: Send + Sync {
+pub trait DaemonRawCommandPort: Send + Sync {
     /// Sends a raw string command line to the daemon and returns the response.
     async fn send_command(&self, cmd: &str) -> Result<String, DaemonClientError>;
+}
 
-    /// Fetches the parsed daemon status JSON.
+/// Granular port for daemon process and sync lifecycle management (ISP).
+#[async_trait]
+pub trait DaemonLifecyclePort: Send + Sync {
+    async fn pause(&self) -> Result<String, DaemonClientError>;
+    async fn resume(&self) -> Result<String, DaemonClientError>;
+    async fn trigger_sync(&self) -> Result<String, DaemonClientError>;
+    async fn reload(&self) -> Result<String, DaemonClientError>;
+    async fn stop(&self) -> Result<String, DaemonClientError>;
+}
+
+/// Granular port for telemetry, health, and status queries (ISP).
+#[async_trait]
+pub trait DaemonTelemetryPort: Send + Sync {
+    async fn get_status(&self) -> Result<serde_json::Value, DaemonClientError>;
+    async fn get_log(&self) -> Result<String, DaemonClientError>;
+}
+
+/// Granular port for conflict inspection and resolution (ISP).
+#[async_trait]
+pub trait DaemonConflictPort: Send + Sync {
+    async fn get_plan(&self) -> Result<serde_json::Value, DaemonClientError>;
+    async fn resolve_conflict(
+        &self,
+        rel_path: &str,
+        choice: &str,
+    ) -> Result<String, DaemonClientError>;
+}
+
+#[async_trait]
+impl<T: DaemonRawCommandPort + ?Sized> DaemonLifecyclePort for T {
+    async fn pause(&self) -> Result<String, DaemonClientError> {
+        self.send_command("pause").await
+    }
+    async fn resume(&self) -> Result<String, DaemonClientError> {
+        self.send_command("resume").await
+    }
+    async fn trigger_sync(&self) -> Result<String, DaemonClientError> {
+        self.send_command("sync").await
+    }
+    async fn reload(&self) -> Result<String, DaemonClientError> {
+        self.send_command("reload").await
+    }
+    async fn stop(&self) -> Result<String, DaemonClientError> {
+        self.send_command("stop").await
+    }
+}
+
+#[async_trait]
+impl<T: DaemonRawCommandPort + ?Sized> DaemonTelemetryPort for T {
     async fn get_status(&self) -> Result<serde_json::Value, DaemonClientError> {
         let raw = self.send_command("status").await?;
         let parsed = crate::parser::parse_status(&raw);
         Ok(serde_json::to_value(parsed)
             .map_err(|e| DaemonClientError::Serialization(e.to_string()))?)
     }
+    async fn get_log(&self) -> Result<String, DaemonClientError> {
+        self.send_command("get_log").await
+    }
+}
 
-    /// Fetches the current synchronization plan.
+#[async_trait]
+impl<T: DaemonRawCommandPort + ?Sized> DaemonConflictPort for T {
     async fn get_plan(&self) -> Result<serde_json::Value, DaemonClientError> {
         let raw = self.send_command("get_plan").await?;
         serde_json::from_str(&raw).map_err(|e| DaemonClientError::Serialization(e.to_string()))
     }
-
-    /// Triggers an immediate bidirectional synchronization cycle.
-    async fn trigger_sync(&self) -> Result<String, DaemonClientError> {
-        self.send_command("sync").await
-    }
-
-    /// Pauses file watching and scheduled sync.
-    async fn pause(&self) -> Result<String, DaemonClientError> {
-        self.send_command("pause").await
-    }
-
-    /// Resumes file watching and scheduled sync.
-    async fn resume(&self) -> Result<String, DaemonClientError> {
-        self.send_command("resume").await
-    }
-
-    /// Resolves a file conflict with a choice ("local" or "remote").
     async fn resolve_conflict(
         &self,
         rel_path: &str,
@@ -77,6 +114,17 @@ pub trait DaemonClientPort: Send + Sync {
         self.send_command(&format!("resolve_conflict {} {}", rel_path, choice))
             .await
     }
+}
+
+/// Abstract gateway port uniting all segregated client capabilities (DIP & ISP).
+pub trait DaemonClientPort:
+    DaemonRawCommandPort + DaemonLifecyclePort + DaemonTelemetryPort + DaemonConflictPort
+{
+}
+
+impl<T> DaemonClientPort for T where
+    T: DaemonRawCommandPort + DaemonLifecyclePort + DaemonTelemetryPort + DaemonConflictPort + ?Sized
+{
 }
 
 /// Standard production client communicating with daemon over a TCP socket.
@@ -93,10 +141,14 @@ impl TcpDaemonClient {
     pub fn addr(&self) -> &str {
         &self.addr
     }
+
+    pub async fn send_command(&self, cmd: &str) -> Result<String, DaemonClientError> {
+        DaemonRawCommandPort::send_command(self, cmd).await
+    }
 }
 
 #[async_trait]
-impl DaemonClientPort for TcpDaemonClient {
+impl DaemonRawCommandPort for TcpDaemonClient {
     async fn send_command(&self, cmd: &str) -> Result<String, DaemonClientError> {
         let mut stream = TcpStream::connect(&self.addr)
             .await
@@ -111,31 +163,9 @@ impl DaemonClientPort for TcpDaemonClient {
 }
 
 #[async_trait]
-impl<T: DaemonClientPort + ?Sized> DaemonClientPort for Arc<T> {
+impl<T: DaemonRawCommandPort + ?Sized> DaemonRawCommandPort for Arc<T> {
     async fn send_command(&self, cmd: &str) -> Result<String, DaemonClientError> {
         (**self).send_command(cmd).await
-    }
-    async fn get_status(&self) -> Result<serde_json::Value, DaemonClientError> {
-        (**self).get_status().await
-    }
-    async fn get_plan(&self) -> Result<serde_json::Value, DaemonClientError> {
-        (**self).get_plan().await
-    }
-    async fn trigger_sync(&self) -> Result<String, DaemonClientError> {
-        (**self).trigger_sync().await
-    }
-    async fn pause(&self) -> Result<String, DaemonClientError> {
-        (**self).pause().await
-    }
-    async fn resume(&self) -> Result<String, DaemonClientError> {
-        (**self).resume().await
-    }
-    async fn resolve_conflict(
-        &self,
-        rel_path: &str,
-        choice: &str,
-    ) -> Result<String, DaemonClientError> {
-        (**self).resolve_conflict(rel_path, choice).await
     }
 }
 
@@ -159,7 +189,7 @@ impl MockDaemonClient {
 }
 
 #[async_trait]
-impl DaemonClientPort for MockDaemonClient {
+impl DaemonRawCommandPort for MockDaemonClient {
     async fn send_command(&self, cmd: &str) -> Result<String, DaemonClientError> {
         (self.handler)(cmd)
     }

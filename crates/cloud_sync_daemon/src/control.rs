@@ -5,10 +5,138 @@ use tokio::sync::{mpsc, Mutex};
 use tracing::{error, info, warn};
 
 use crate::config::load_or_create_config;
-use crate::DaemonState;
+use crate::{BackendManager, DaemonState};
+
+/// Context passed to each command handler (DIP & SRP).
+pub struct CommandContext<'a> {
+    pub state: &'a Arc<Mutex<DaemonState>>,
+    pub shutdown_tx: &'a mpsc::Sender<()>,
+}
+
+/// Pluggable command handler trait (Open/Closed Principle).
+#[async_trait::async_trait]
+pub trait CommandHandler: Send + Sync {
+    /// List of command names / aliases this handler handles.
+    fn supported_commands(&self) -> &[&'static str];
+    /// Executes the command and returns the response string.
+    async fn handle(&self, cmd: &str, parts: &[&str], ctx: &CommandContext<'_>) -> String;
+}
+
+/// Dynamic registry of command handlers allowing runtime extensibility (OCP).
+pub struct CommandRegistry {
+    handlers: std::collections::HashMap<&'static str, Arc<dyn CommandHandler>>,
+}
+
+impl Default for CommandRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CommandRegistry {
+    pub fn new() -> Self {
+        Self {
+            handlers: std::collections::HashMap::new(),
+        }
+    }
+
+    pub fn register(&mut self, handler: Arc<dyn CommandHandler>) {
+        for &cmd in handler.supported_commands() {
+            self.handlers.insert(cmd, handler.clone());
+        }
+    }
+
+    pub fn default_registry() -> Self {
+        let mut reg = Self::new();
+        reg.register(Arc::new(StatusCommandHandler));
+        reg.register(Arc::new(LifecycleCommandHandler));
+        reg.register(Arc::new(ConflictCommandHandler));
+        reg.register(Arc::new(DiagnosticsCommandHandler));
+        reg.register(Arc::new(StorageOpsCommandHandler));
+        reg
+    }
+
+    pub async fn dispatch(&self, parts: &[&str], ctx: &CommandContext<'_>) -> Option<String> {
+        if parts.is_empty() {
+            return None;
+        }
+        if let Some(handler) = self.handlers.get(parts[0]) {
+            Some(handler.handle(parts[0], parts, ctx).await)
+        } else {
+            None
+        }
+    }
+}
+
+pub struct StatusCommandHandler;
+#[async_trait::async_trait]
+impl CommandHandler for StatusCommandHandler {
+    fn supported_commands(&self) -> &[&'static str] {
+        &["status"]
+    }
+    async fn handle(&self, _cmd: &str, _parts: &[&str], ctx: &CommandContext<'_>) -> String {
+        handle_status_command(ctx.state).await
+    }
+}
+
+pub struct LifecycleCommandHandler;
+#[async_trait::async_trait]
+impl CommandHandler for LifecycleCommandHandler {
+    fn supported_commands(&self) -> &[&'static str] {
+        &[
+            "get_log", "log", "pause", "resume", "reload", "sync", "clear", "stop",
+        ]
+    }
+    async fn handle(&self, _cmd: &str, parts: &[&str], ctx: &CommandContext<'_>) -> String {
+        handle_lifecycle_command(parts, ctx.state, ctx.shutdown_tx).await
+    }
+}
+
+pub struct ConflictCommandHandler;
+#[async_trait::async_trait]
+impl CommandHandler for ConflictCommandHandler {
+    fn supported_commands(&self) -> &[&'static str] {
+        &["conflicts", "resolve_conflict", "get_plan", "plan", "preview"]
+    }
+    async fn handle(&self, _cmd: &str, parts: &[&str], ctx: &CommandContext<'_>) -> String {
+        handle_conflict_and_plan_command(parts, ctx.state).await
+    }
+}
+
+pub struct DiagnosticsCommandHandler;
+#[async_trait::async_trait]
+impl CommandHandler for DiagnosticsCommandHandler {
+    fn supported_commands(&self) -> &[&'static str] {
+        &["verify", "check", "dedupe", "stats", "size", "tree"]
+    }
+    async fn handle(&self, _cmd: &str, parts: &[&str], ctx: &CommandContext<'_>) -> String {
+        handle_diagnostics_command(parts, ctx.state).await
+    }
+}
+
+pub struct StorageOpsCommandHandler;
+#[async_trait::async_trait]
+impl CommandHandler for StorageOpsCommandHandler {
+    fn supported_commands(&self) -> &[&'static str] {
+        &[
+            "trash",
+            "trash_list",
+            "trash_restore",
+            "transfer",
+            "snapshot_create",
+            "snapshot",
+            "snapshot_list",
+            "snapshots",
+            "snapshot_restore",
+        ]
+    }
+    async fn handle(&self, _cmd: &str, parts: &[&str], ctx: &CommandContext<'_>) -> String {
+        handle_storage_ops_command(parts, ctx.state).await
+    }
+}
 
 /// Handles a string command sent from the daemon controller via TCP,
-/// delegating to single-responsibility command handlers (SRP).
+/// delegating to the open-for-extension command registry (OCP & SRP).
 pub async fn handle_control_command(
     cmd: &str,
     state: &Arc<Mutex<DaemonState>>,
@@ -22,50 +150,25 @@ pub async fn handle_control_command(
     if parts[0] == "GET" || parts[0] == "POST" || parts[0] == "HEAD" || parts[0] == "OPTIONS" {
         return "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:8082/\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><head><meta http-equiv=\"refresh\" content=\"0; url=http://127.0.0.1:8082/\"></head><body><h2>Redirecting to Cloud Sync Web UI...</h2><p>Please visit <a href=\"http://127.0.0.1:8082/\">http://127.0.0.1:8082/</a></p></body></html>\r\n".to_string();
     }
-    match parts[0] {
-        "status" => handle_status_command(state).await,
-        "get_log" | "log" | "pause" | "resume" | "reload" | "sync" | "clear" | "stop" => {
-            handle_lifecycle_command(&parts, state, shutdown_tx).await
-        }
-        "conflicts" | "resolve_conflict" | "get_plan" | "plan" | "preview" => {
-            handle_conflict_and_plan_command(&parts, state).await
-        }
-        "verify" | "check" | "dedupe" | "stats" | "size" | "tree" => {
-            handle_diagnostics_command(&parts, state).await
-        }
-        "trash" | "trash_list" | "trash_restore" | "transfer" | "snapshot_create" | "snapshot"
-        | "snapshot_list" | "snapshots" | "snapshot_restore" => {
-            handle_storage_ops_command(&parts, state).await
-        }
-        _ => {
-            "Error: Unknown command. Supported: status, pause, resume, reload, sync, clear, conflicts, resolve_conflict, verify, dedupe, size, tree, preview, trash, trash_restore, transfer, snapshot_create, snapshot_list, snapshot_restore, stop\n"
-                .to_string()
-        }
+    let ctx = CommandContext { state, shutdown_tx };
+    static REGISTRY: std::sync::LazyLock<CommandRegistry> =
+        std::sync::LazyLock::new(CommandRegistry::default_registry);
+
+    if let Some(resp) = REGISTRY.dispatch(&parts, &ctx).await {
+        resp
+    } else {
+        "Error: Unknown command. Supported: status, pause, resume, reload, sync, clear, conflicts, resolve_conflict, verify, dedupe, size, tree, preview, trash, trash_restore, transfer, snapshot_create, snapshot_list, snapshot_restore, stop\n"
+            .to_string()
     }
 }
 
 /// Handles the `status` command, reporting active, simulated, and placeholder-configured providers (SRP & OCP).
 async fn handle_status_command(state: &Arc<Mutex<DaemonState>>) -> String {
     let s = state.lock().await;
-    let backend_names: Vec<String> = s
-        .backends
-        .iter()
-        .map(|ab| ab.backend.name().to_string())
-        .collect();
+    let backend_names: Vec<String> = s.backends.active_names();
+    let mut failed_backends: Vec<String> = s.backends.failed_names();
 
-    let mut failed_backends: Vec<String> = s
-        .connection_errors
-        .keys()
-        .map(|k| {
-            if k.starts_with("Encrypted(") && k.ends_with(')') {
-                k["Encrypted(".len()..k.len() - 1].to_string()
-            } else {
-                k.clone()
-            }
-        })
-        .collect();
-
-    if let Ok(config) = load_or_create_config(&s.config_file).await {
+    if let Ok(config) = load_or_create_config(&s.workspace.config_file).await {
         for (creds, _) in config.enabled_credentials() {
             let display_name = creds.display_name().to_string();
             if creds.has_placeholder_secret() && !failed_backends.contains(&display_name) {
@@ -74,17 +177,11 @@ async fn handle_status_command(state: &Arc<Mutex<DaemonState>>) -> String {
         }
     }
 
-    let watch_dir_str = s.watch_dir.to_string_lossy().to_string();
-    let clean_watch_dir = if let Some(stripped) = watch_dir_str.strip_prefix(r"\\?\") {
-        stripped.to_string()
-    } else {
-        watch_dir_str
-    };
-
+    let clean_watch_dir = s.workspace.clean_watch_dir();
     let mut simulated_backends: Vec<String> = Vec::new();
     let mut backend_details: Vec<serde_json::Value> = Vec::new();
 
-    for ab in &s.backends {
+    for ab in s.backends.active() {
         let raw_name = ab.backend.name().to_string();
         let clean_name = if raw_name.starts_with("Encrypted(") && raw_name.ends_with(')') {
             raw_name["Encrypted(".len()..raw_name.len() - 1].to_string()
@@ -109,9 +206,10 @@ async fn handle_status_command(state: &Arc<Mutex<DaemonState>>) -> String {
         };
 
         let error_msg = s
+            .backends
             .connection_errors
             .get(&clean_name)
-            .or_else(|| s.connection_errors.get(&raw_name))
+            .or_else(|| s.backends.connection_errors.get(&raw_name))
             .cloned();
 
         backend_details.push(serde_json::json!({
@@ -128,18 +226,30 @@ async fn handle_status_command(state: &Arc<Mutex<DaemonState>>) -> String {
         serde_json::to_string(&backend_details).unwrap_or_else(|_| "[]".to_string());
 
     format!(
-        "Status: OK\nPaused: {}\nWatch Directory: \"{}\"\nConfig File: {}\nActive Backends: {:?}\nFailed Backends: {:?}\nSimulated Backends: {:?}\nBackend Details: {}\nSyncing: {}\nWeb UI Address: {}\nLog File: \"{}\"\nState Directory: \"{}\"\n",
-        s.paused,
+        "Status: OK
+Paused: {}
+Watch Directory: \"{}\"
+Config File: {}
+Active Backends: {:?}
+Failed Backends: {:?}
+Simulated Backends: {:?}
+Backend Details: {}
+Syncing: {}
+Web UI Address: {}
+Log File: \"{}\"
+State Directory: \"{}\"
+",
+        s.lifecycle.paused,
         clean_watch_dir,
-        s.config_file,
+        s.workspace.config_file,
         backend_names,
         failed_backends,
         simulated_backends,
         backend_details_json,
-        s.syncing,
+        s.lifecycle.syncing,
         s.ui_addr.as_deref().unwrap_or("-"),
-        s.log_file,
-        s.state_dir.display()
+        s.workspace.log_file,
+        s.workspace.state_dir.display()
     )
 }
 
@@ -153,7 +263,7 @@ async fn handle_lifecycle_command(
         "get_log" | "log" => {
             let log_file = {
                 let s = state.lock().await;
-                s.log_file.clone()
+                s.workspace.log_file.clone()
             };
             match tokio::fs::read_to_string(&log_file).await {
                 Ok(content) => format!("Status: OK\nLog File: \"{}\"\n\n{}", log_file, content),
@@ -165,20 +275,20 @@ async fn handle_lifecycle_command(
         }
         "pause" => {
             let mut s = state.lock().await;
-            s.paused = true;
+            s.lifecycle.paused = true;
             info!("Daemon synchronization paused.");
             "Status: Paused\n".to_string()
         }
         "resume" => {
             let mut s = state.lock().await;
-            s.paused = false;
+            s.lifecycle.paused = false;
             info!("Daemon synchronization resumed.");
             "Status: Resumed\n".to_string()
         }
         "reload" => {
             let mut s = state.lock().await;
-            info!("Reloading configuration file: {}...", s.config_file);
-            match load_or_create_config(&s.config_file).await {
+            info!("Reloading configuration file: {}...", s.workspace.config_file);
+            match load_or_create_config(&s.workspace.config_file).await {
                 Ok(config) => {
                     let upload_limiter = config
                         .max_upload_rate
@@ -191,13 +301,13 @@ async fn handle_lifecycle_command(
                         upload_limiter.clone(),
                         download_limiter.clone(),
                     );
-                    s.backends = backends;
+                    s.backends = BackendManager::new(backends);
                     s.upload_limiter = upload_limiter;
                     s.download_limiter = download_limiter;
-                    s.exclude = config.exclude.clone();
-                    s.gitignore = crate::watcher::build_gitignore(&s.watch_dir, &config.exclude);
+                    s.workspace.exclude = config.exclude.clone();
+                    s.workspace.gitignore = crate::watcher::build_gitignore(&s.workspace.watch_dir, &config.exclude);
                     s.conflict_policy = config.conflict_policy.unwrap_or_default();
-                    s.dry_run = config.dry_run.unwrap_or(false);
+                    s.lifecycle.dry_run = config.dry_run.unwrap_or(false);
                     info!("Configuration reloaded successfully. Active backends, conflict policy, dry-run, and rate limits updated.");
                     "Status: Config reloaded successfully\n".to_string()
                 }
@@ -209,18 +319,18 @@ async fn handle_lifecycle_command(
         }
         "sync" => {
             let mut s = state.lock().await;
-            if s.syncing {
+            if s.lifecycle.syncing {
                 "Error: Sync already in progress\n".to_string()
             } else {
-                s.syncing = true;
-                let watch_dir = s.watch_dir.clone();
-                let state_dir = s.state_dir.clone();
-                let backends = s.backends.clone();
-                let gitignore = s.gitignore.clone();
+                s.lifecycle.syncing = true;
+                let watch_dir = s.workspace.watch_dir.clone();
+                let state_dir = s.workspace.state_dir.clone();
+                let backends = s.backends.active().to_vec();
+                let gitignore = s.workspace.gitignore.clone();
                 let max_concurrency = s.max_concurrency;
                 let conflict_policy = s.conflict_policy;
-                let dry_run = s.dry_run;
-                let event_tx = s.event_tx.clone();
+                let dry_run = s.lifecycle.dry_run;
+                let event_tx = s.lifecycle.event_tx.clone();
                 let state_clone = state.clone();
                 tokio::spawn(async move {
                     info!(
@@ -265,17 +375,17 @@ async fn handle_lifecycle_command(
                                 .to_string(),
                             );
                             let mut lock = state_clone.lock().await;
-                            lock.connection_errors.insert(
-                                active_backend.backend.name().to_string(),
+                            lock.backends.record_error(
+                                active_backend.backend.name(),
                                 err_msg,
                             );
                         } else {
                             let mut lock = state_clone.lock().await;
-                            lock.connection_errors.remove(active_backend.backend.name());
+                            lock.backends.clear_error(active_backend.backend.name());
                         }
                     }
                     info!("Manual sync completed!");
-                    state_clone.lock().await.syncing = false;
+                    state_clone.lock().await.lifecycle.syncing = false;
                 });
                 "Status: Sync triggered in background\n".to_string()
             }
@@ -289,6 +399,7 @@ async fn handle_lifecycle_command(
             let s = state.lock().await;
             let matching_backend = s
                 .backends
+                .active()
                 .iter()
                 .find(|ab| ab.backend.name().eq_ignore_ascii_case(&target_provider));
             match matching_backend {
@@ -362,10 +473,10 @@ async fn handle_conflict_and_plan_command(
             let resolution = parts[2].to_lowercase();
 
             let s = state.lock().await;
-            let watch_dir = s.watch_dir.clone();
-            let backends = s.backends.clone();
+            let watch_dir = s.workspace.watch_dir.clone();
+            let backends = s.backends.active().to_vec();
             let conflict_manager = s.conflict_manager.clone();
-            let event_tx = s.event_tx.clone();
+            let event_tx = s.lifecycle.event_tx.clone();
             drop(s);
 
             let local_path = watch_dir.join(rel_path);
@@ -470,24 +581,27 @@ async fn handle_conflict_and_plan_command(
         "get_plan" | "plan" | "preview" => {
             let s = state.lock().await;
             let mut plans = Vec::new();
-            for active_backend in &s.backends {
+            for active_backend in s.backends.active() {
                 let safe_name = active_backend
                     .backend
                     .name()
                     .to_lowercase()
                     .replace(' ', "_");
-                let state_file_path =
-                    crate::engine::resolve_state_file_path(&s.state_dir, &s.watch_dir, &safe_name)
-                        .await;
+                let state_file_path = crate::engine::resolve_state_file_path(
+                    &s.workspace.state_dir,
+                    &s.workspace.watch_dir,
+                    &safe_name,
+                )
+                .await;
                 let filter = crate::engine::FileFilter::new(
-                    &s.gitignore,
+                    &s.workspace.gitignore,
                     active_backend.selective_sync.as_deref(),
                 );
                 let orchestrator = crate::engine::SyncOrchestrator::default_real();
                 if let Ok(plan) = orchestrator
                     .plan_sync(
                         active_backend.backend.as_ref(),
-                        &s.watch_dir,
+                        &s.workspace.watch_dir,
                         &state_file_path,
                         &filter,
                         active_backend.policy,
@@ -509,8 +623,8 @@ async fn handle_diagnostics_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
     match parts[0] {
         "verify" | "check" => {
             let s = state.lock().await;
-            let watch_dir = s.watch_dir.clone();
-            let backends = s.backends.clone();
+            let watch_dir = s.workspace.watch_dir.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let remote_subpath = parts.get(1).copied().unwrap_or("");
@@ -544,7 +658,7 @@ async fn handle_diagnostics_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
         }
         "dedupe" => {
             let s = state.lock().await;
-            let backends = s.backends.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let remote_subpath = parts.get(1).copied().unwrap_or("");
@@ -575,7 +689,7 @@ async fn handle_diagnostics_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
         }
         "stats" | "size" => {
             let s = state.lock().await;
-            let backends = s.backends.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let remote_subpath = parts.get(1).copied().unwrap_or("");
@@ -606,7 +720,7 @@ async fn handle_diagnostics_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
         }
         "tree" => {
             let s = state.lock().await;
-            let backends = s.backends.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let remote_subpath = parts.get(1).copied().unwrap_or("");
@@ -648,7 +762,7 @@ async fn handle_storage_ops_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
     match parts[0] {
         "trash" | "trash_list" => {
             let s = state.lock().await;
-            let trash_dir = s.state_dir.join("trash");
+            let trash_dir = s.workspace.state_dir.join("trash");
             drop(s);
 
             let mgr = crate::engine::TrashManager::new(crate::engine::VersioningConfig {
@@ -672,8 +786,8 @@ async fn handle_storage_ops_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
             let custom_rel = parts.get(2).copied();
 
             let s = state.lock().await;
-            let trash_dir = s.state_dir.join("trash");
-            let watch_dir = s.watch_dir.clone();
+            let trash_dir = s.workspace.state_dir.join("trash");
+            let watch_dir = s.workspace.watch_dir.clone();
             drop(s);
 
             let mgr = crate::engine::TrashManager::new(crate::engine::VersioningConfig {
@@ -708,7 +822,7 @@ async fn handle_storage_ops_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
             let delete_extra = parts.contains(&"--sync");
 
             let s = state.lock().await;
-            let backends = s.backends.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let src_opt = backends.iter().find(|b| {
@@ -751,8 +865,8 @@ async fn handle_storage_ops_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
         "snapshot_create" | "snapshot" => {
             let label = parts.get(1).copied().unwrap_or("manual");
             let s = state.lock().await;
-            let watch_dir = s.watch_dir.clone();
-            let backends = s.backends.clone();
+            let watch_dir = s.workspace.watch_dir.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let mut results = Vec::new();
@@ -774,7 +888,7 @@ async fn handle_storage_ops_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
         }
         "snapshot_list" | "snapshots" => {
             let s = state.lock().await;
-            let backends = s.backends.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             let mut results = Vec::new();
@@ -798,8 +912,8 @@ async fn handle_storage_ops_command(parts: &[&str], state: &Arc<Mutex<DaemonStat
             }
             let snap_id = parts[1];
             let s = state.lock().await;
-            let watch_dir = s.watch_dir.clone();
-            let backends = s.backends.clone();
+            let watch_dir = s.workspace.watch_dir.clone();
+            let backends = s.backends.active().to_vec();
             drop(s);
 
             for active in &backends {
@@ -888,12 +1002,11 @@ impl DaemonControlServer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ActiveBackend;
+    use crate::{ActiveBackend, ProcessLifecycle, WorkspaceContext};
     use cloud_sync_lib::{
         ConflictPolicy, StorageBackend, StorageCapabilities, StorageError, StorageItem, SyncIgnore,
         SyncPolicy,
     };
-    use std::collections::HashMap;
     use std::path::Path;
     use tempfile::tempdir;
 
@@ -964,40 +1077,41 @@ mod tests {
             simulated: true,
         });
 
-        let mut connection_errors = HashMap::new();
-        connection_errors.insert("FailedCloud".to_string(), "Auth failed".to_string());
+                let mut backend_manager = BackendManager::new(vec![
+            ActiveBackend {
+                backend: backend1,
+                policy: SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),
+                selective_sync: None,
+            },
+            ActiveBackend {
+                backend: backend2,
+                policy: SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),
+                selective_sync: None,
+            },
+        ]);
+        backend_manager.record_error("FailedCloud", "Auth failed".to_string());
 
-        let state = Arc::new(Mutex::new(DaemonState {
-            paused: false,
-            backends: vec![
-                ActiveBackend {
-                    backend: backend1,
-                    policy: SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),
-                    selective_sync: None,
-                },
-                ActiveBackend {
-                    backend: backend2,
-                    policy: SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),
-                    selective_sync: None,
-                },
-            ],
-            watch_dir: watch_dir.clone(),
-            config_file: config_file.to_string_lossy().to_string(),
-            syncing: false,
-            ui_addr: Some("127.0.0.1:8080".to_string()),
-            gitignore: SyncIgnore::new(&watch_dir, &[]),
-            exclude: None,
-            upload_limiter: None,
-            download_limiter: None,
-            max_concurrency: 4,
-            connection_errors,
-            conflict_policy: ConflictPolicy::RenameLocal,
-            dry_run: false,
-            event_tx,
-            conflict_manager: crate::engine::conflict::ConflictManager::new(),
-            log_file: log_file.to_string_lossy().to_string(),
+        let lifecycle = ProcessLifecycle::new(event_tx, false);
+        let workspace = WorkspaceContext::new(
+            watch_dir.clone(),
             state_dir,
-        }));
+            config_file.to_string_lossy().to_string(),
+            log_file.to_string_lossy().to_string(),
+            SyncIgnore::new(&watch_dir, &[]),
+            None,
+        );
+
+        let state = Arc::new(Mutex::new(DaemonState::new(
+            lifecycle,
+            backend_manager,
+            workspace,
+            crate::engine::conflict::ConflictManager::new(),
+            ConflictPolicy::RenameLocal,
+            None,
+            None,
+            4,
+            Some("127.0.0.1:8080".to_string()),
+        )));
 
         (state, shutdown_tx, shutdown_rx)
     }
@@ -1030,17 +1144,17 @@ mod tests {
         // 2. Pause and resume
         let resp_pause = handle_control_command("pause", &state, &shutdown_tx).await;
         assert!(resp_pause.contains("Status: Paused"));
-        assert!(state.lock().await.paused);
+        assert!(state.lock().await.lifecycle.paused);
 
         let resp_resume = handle_control_command("resume", &state, &shutdown_tx).await;
         assert!(resp_resume.contains("Status: Resumed"));
-        assert!(!state.lock().await.paused);
+        assert!(!state.lock().await.lifecycle.paused);
 
         // 3. Log commands
         let resp_log_missing = handle_control_command("get_log", &state, &shutdown_tx).await;
         assert!(resp_log_missing.contains("Status: Error"));
 
-        let log_file_path = state.lock().await.log_file.clone();
+        let log_file_path = state.lock().await.workspace.log_file.clone();
         tokio::fs::write(&log_file_path, "Log line 1\nLog line 2")
             .await
             .unwrap();
@@ -1095,7 +1209,7 @@ mod tests {
             handle_control_command("resolve_conflict file.txt skip", &state, &shutdown_tx).await;
         assert!(resp_skip.contains("Status: Conflict dismissed"));
 
-        let watch_dir = state.lock().await.watch_dir.clone();
+        let watch_dir = state.lock().await.workspace.watch_dir.clone();
         tokio::fs::create_dir_all(&watch_dir).await.unwrap();
         let local_file = watch_dir.join("doc.txt");
         tokio::fs::write(&local_file, b"local data").await.unwrap();

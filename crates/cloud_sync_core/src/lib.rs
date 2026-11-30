@@ -22,13 +22,13 @@ pub use state::{FileState, SyncState};
 #[cfg(feature = "std")]
 pub use state_io::{JsonStateStore, PostcardStateStore, StateStore};
 #[cfg(feature = "std")]
-pub use sys::{Clock, FileSystem, RealFileSystem, SystemClock};
+pub use sys::{Clock, DirEntryInfo, FileSystem, RealFileSystem, SystemClock};
 #[cfg(feature = "std")]
 pub use testing::verify_backend_compliance;
 pub use traits::{
     ChangeFeed, ChecksumOps, ConflictPolicy, DirectoryLister, FolderOps, RemoteChange,
-    ServerSideOperations, StorageBackend, StorageCapabilities, StorageError, StorageItem,
-    StorageReader, StorageWriter, SyncMode, SyncPolicy,
+    ServerSideOperations, SimulationInspectable, StorageBackend, StorageCapabilities, StorageError,
+    StorageItem, StorageReader, StorageWriter, SyncMode, SyncPolicy,
 };
 #[cfg(feature = "std")]
 pub use traits::{ResumableUploadSession, ResumableUploader};

@@ -4,12 +4,15 @@
 //! (sidecar process + Axum UI proxy) and native mobile execution on Android/iOS
 //! (in-process `cloud_sync_daemon` synchronization engine with direct Tauri IPC).
 
+pub mod client;
 pub mod commands;
 pub mod photos;
 
-use cloud_sync_daemon::{build_backends, config, engine::conflict::ConflictManager, DaemonState};
-pub use commands::SharedDaemonState;
-use std::collections::HashMap;
+use cloud_sync_daemon::{
+    build_backends, config, engine::conflict::ConflictManager, BackendManager, DaemonState,
+    ProcessLifecycle, WorkspaceContext,
+};
+pub type SharedDaemonState = Arc<Mutex<cloud_sync_daemon::DaemonState>>;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
@@ -42,26 +45,28 @@ pub async fn create_in_process_state(
 
     let backends = build_backends(&app_config, None, None);
 
-    Arc::new(Mutex::new(DaemonState {
-        paused: false,
-        backends,
-        watch_dir: effective_watch_dir,
-        config_file,
-        syncing: false,
-        ui_addr: None,
-        gitignore: cloud_sync_lib::SyncIgnore::empty(),
-        exclude: None,
-        upload_limiter: None,
-        download_limiter: None,
-        max_concurrency: app_config.max_concurrency.unwrap_or(4),
-        connection_errors: HashMap::new(),
-        conflict_policy: cloud_sync_lib::ConflictPolicy::RenameLocal,
-        dry_run: false,
-        event_tx,
-        conflict_manager: ConflictManager::new(),
-        log_file: "mobile_sync.log".to_string(),
+    let lifecycle = ProcessLifecycle::new(event_tx, false);
+    let backend_manager = BackendManager::new(backends);
+    let workspace = WorkspaceContext::new(
+        effective_watch_dir,
         state_dir,
-    }))
+        config_file,
+        "mobile_sync.log".to_string(),
+        cloud_sync_lib::SyncIgnore::empty(),
+        None,
+    );
+
+    Arc::new(Mutex::new(DaemonState::new(
+        lifecycle,
+        backend_manager,
+        workspace,
+        ConflictManager::new(),
+        cloud_sync_lib::ConflictPolicy::RenameLocal,
+        None,
+        None,
+        app_config.max_concurrency.unwrap_or(4),
+        None,
+    )))
 }
 
 /// Spawns a background task executing periodic synchronization passes at the specified interval.
@@ -72,10 +77,13 @@ pub fn spawn_periodic_sync_worker(state: SharedDaemonState, interval_secs: u64) 
 
             let should_run = {
                 let mut lock = state.lock().await;
-                if lock.paused || lock.syncing || lock.backends.is_empty() {
+                if lock.lifecycle.paused
+                    || lock.lifecycle.syncing
+                    || lock.backends.active().is_empty()
+                {
                     false
                 } else {
-                    lock.syncing = true;
+                    lock.lifecycle.syncing = true;
                     true
                 }
             };
@@ -96,14 +104,14 @@ pub fn spawn_periodic_sync_worker(state: SharedDaemonState, interval_secs: u64) 
             ) = {
                 let lock = state.lock().await;
                 (
-                    lock.watch_dir.clone(),
-                    lock.state_dir.clone(),
-                    lock.backends.clone(),
-                    lock.gitignore.clone(),
+                    lock.workspace.watch_dir.clone(),
+                    lock.workspace.state_dir.clone(),
+                    lock.backends.active().to_vec(),
+                    lock.workspace.gitignore.clone(),
                     lock.max_concurrency,
                     lock.conflict_policy,
-                    lock.dry_run,
-                    lock.event_tx.clone(),
+                    lock.lifecycle.dry_run,
+                    lock.lifecycle.event_tx.clone(),
                 )
             };
 
@@ -122,7 +130,7 @@ pub fn spawn_periodic_sync_worker(state: SharedDaemonState, interval_secs: u64) 
             .await;
 
             let mut lock = state.lock().await;
-            lock.syncing = false;
+            lock.lifecycle.syncing = false;
         }
     });
 }
@@ -204,6 +212,14 @@ pub fn run() {
                 config_file.clone(),
             ));
             app.manage(in_process_state.clone());
+
+            let (shutdown_tx, _) = tokio::sync::mpsc::channel(1);
+            let in_proc_client = client::InProcessDaemonClient::new(in_process_state.clone(), shutdown_tx);
+            let daemon_client: commands::DaemonClientHandle = Arc::new(client::CompositeDaemonClient::new(
+                cloud_sync_ui::get_daemon_control_addr(),
+                Some(in_proc_client),
+            ));
+            app.manage(daemon_client);
 
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let has_sidecar = {

@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
-use crate::client::DaemonClientPort;
+use crate::client::{DaemonClientPort, DaemonRawCommandPort};
 use crate::parser::parse_status;
 use crate::{DAEMON_SPAWN_DELAY_MS, DEFAULT_CONFIG_FILE, PRIVATE_CONFIG_FILE};
 
@@ -571,10 +571,15 @@ pub struct DirectoryListing {
     pub entries: Vec<DirectoryEntry>,
 }
 
-/// HTTP Endpoint: Lists directory entries for file/folder browsing.
+/// HTTP Endpoint: Lists directory entries for file/folder browsing (DIP & IoC).
 pub async fn api_browse(
     axum::extract::Query(query): axum::extract::Query<BrowseQuery>,
+    fs_ext: Option<axum::extract::Extension<Arc<dyn cloud_sync_core::FileSystem>>>,
 ) -> impl IntoResponse {
+    let fs: Arc<dyn cloud_sync_core::FileSystem> = fs_ext
+        .map(|e| e.0)
+        .unwrap_or_else(|| Arc::new(cloud_sync_core::RealFileSystem));
+
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
@@ -585,7 +590,7 @@ pub async fn api_browse(
     };
 
     let p = std::path::Path::new(&target_path);
-    if !p.exists() {
+    if fs.metadata(p).await.is_err() {
         return (
             axum::http::StatusCode::NOT_FOUND,
             Json(json!({ "error": format!("Path does not exist: {}", target_path) })),
@@ -600,7 +605,7 @@ pub async fn api_browse(
     if query.path.is_none() || query.path.as_deref() == Some("") {
         for drive in b'A'..=b'Z' {
             let drive_str = format!("{}:\\", drive as char);
-            if std::path::Path::new(&drive_str).exists() {
+            if fs.metadata(std::path::Path::new(&drive_str)).await.is_ok() {
                 entries.push(DirectoryEntry {
                     name: drive_str.clone(),
                     path: drive_str,
@@ -610,21 +615,16 @@ pub async fn api_browse(
         }
     }
 
-    if let Ok(mut dir) = tokio::fs::read_dir(p).await {
-        while let Ok(Some(entry)) = dir.next_entry().await {
-            let file_name = entry.file_name().to_string_lossy().to_string();
-            if file_name.starts_with('.') {
+    if let Ok(dir_entries) = fs.read_dir(p).await {
+        for entry in dir_entries {
+            if entry.name.starts_with('.') || !entry.is_dir {
                 continue;
             }
-            if let Ok(ft) = entry.file_type().await {
-                if ft.is_dir() {
-                    entries.push(DirectoryEntry {
-                        name: file_name,
-                        path: entry.path().to_string_lossy().to_string(),
-                        is_dir: true,
-                    });
-                }
-            }
+            entries.push(DirectoryEntry {
+                name: entry.name,
+                path: entry.path.to_string_lossy().to_string(),
+                is_dir: true,
+            });
         }
     }
 
@@ -643,9 +643,16 @@ pub struct MkdirRequest {
     pub path: String,
 }
 
-/// HTTP Endpoint: Creates a directory.
-pub async fn api_mkdir(Json(payload): axum::Json<MkdirRequest>) -> impl IntoResponse {
-    match tokio::fs::create_dir_all(&payload.path).await {
+/// HTTP Endpoint: Creates a directory using the injected filesystem (DIP & IoC).
+pub async fn api_mkdir(
+    fs_ext: Option<axum::extract::Extension<Arc<dyn cloud_sync_core::FileSystem>>>,
+    Json(payload): axum::Json<MkdirRequest>,
+) -> impl IntoResponse {
+    let fs: Arc<dyn cloud_sync_core::FileSystem> = fs_ext
+        .map(|e| e.0)
+        .unwrap_or_else(|| Arc::new(cloud_sync_core::RealFileSystem));
+
+    match fs.create_dir_all(std::path::Path::new(&payload.path)).await {
         Ok(_) => Json(json!({ "status": "created", "path": payload.path })).into_response(),
         Err(e) => (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,

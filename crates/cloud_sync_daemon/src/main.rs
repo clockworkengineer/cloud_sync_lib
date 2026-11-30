@@ -5,7 +5,8 @@
 //! to all configured and enabled cloud storage providers.
 
 use cloud_sync_daemon::{
-    build_backends, config, control, engine, watcher, DaemonState, DAEMON_BIND_ADDR,
+    build_backends, config, control, engine, watcher, BackendManager, DaemonState,
+    ProcessLifecycle, WorkspaceContext, DAEMON_BIND_ADDR,
 };
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashMap;
@@ -377,27 +378,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!(" - {}", active_backend.backend.name());
     }
 
-    // Wrap state in Mutex/Arc
-    let state = Arc::new(Mutex::new(DaemonState {
+    // Wrap decomposed state in Mutex/Arc (SRP)
+    let lifecycle = ProcessLifecycle {
         paused: false,
-        backends,
-        watch_dir: watch_dir.clone(),
-        config_file: config_file.clone(),
-        log_file: clean_log_path,
-        state_dir: state_dir.clone(),
         syncing: false,
-        ui_addr,
-        gitignore,
-        exclude,
-        upload_limiter,
-        download_limiter,
-        max_concurrency: config.max_concurrency.unwrap_or(4),
-        connection_errors: HashMap::new(),
-        conflict_policy,
         dry_run,
         event_tx,
-        conflict_manager: cloud_sync_daemon::engine::conflict::ConflictManager::new(),
-    }));
+    };
+    let backend_manager = BackendManager::new(backends);
+    let workspace = WorkspaceContext::new(
+        watch_dir.clone(),
+        state_dir.clone(),
+        config_file.clone(),
+        clean_log_path,
+        gitignore,
+        exclude,
+    );
+    let state = Arc::new(Mutex::new(DaemonState::new(
+        lifecycle,
+        backend_manager,
+        workspace,
+        cloud_sync_daemon::engine::conflict::ConflictManager::new(),
+        conflict_policy,
+        upload_limiter,
+        download_limiter,
+        config.max_concurrency.unwrap_or(4),
+        ui_addr,
+    )));
 
     // Spawn background dynamic rate limiter task if a schedule is defined
     if let Some(ref schedule) = config.bandwidth_schedule {
@@ -481,7 +488,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             info!("Backend health check started.");
             let backends = {
                 let s = state_health.lock().await;
-                s.backends.clone()
+                s.backends.active().to_vec()
             };
 
             for active_backend in backends {
@@ -490,13 +497,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match active_backend.backend.list("").await {
                     Ok(_) => {
                         let mut s = state_health.lock().await;
-                        s.connection_errors.remove(&name);
+                        s.backends.clear_error(&name);
                     }
                     Err(e) => {
                         let err_str = e.to_string();
                         error!("Health check failed for provider '{}': {}", name, err_str);
                         let mut s = state_health.lock().await;
-                        s.connection_errors.insert(name, err_str);
+                        s.backends.record_error(&name, err_str);
                     }
                 }
             }
@@ -541,14 +548,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ) = {
                 let s = state_pull.lock().await;
                 (
-                    s.paused,
-                    s.backends.clone(),
-                    s.watch_dir.clone(),
-                    s.gitignore.clone(),
+                    s.lifecycle.paused,
+                    s.backends.active().to_vec(),
+                    s.workspace.watch_dir.clone(),
+                    s.workspace.gitignore.clone(),
                     s.max_concurrency,
                     s.conflict_policy,
-                    s.dry_run,
-                    s.event_tx.clone(),
+                    s.lifecycle.dry_run,
+                    s.lifecycle.event_tx.clone(),
                 )
             };
 
@@ -631,7 +638,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  if cmd == "subscribe" {
                                      let mut rx = {
                                          let s = state.lock().await;
-                                         s.event_tx.subscribe()
+                                         s.lifecycle.event_tx.subscribe()
                                      };
                                      let _ = writer.write_all(b"Status: Subscribed\n").await;
                                      let _ = writer.flush().await;

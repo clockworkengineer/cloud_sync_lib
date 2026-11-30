@@ -441,6 +441,10 @@ impl<B: StorageBackend> StorageBackend for EncryptedBackend<B> {
         self.inner.copy(from, to).await
     }
 
+    fn as_simulation_inspectable(&self) -> Option<&dyn cloud_sync_core::SimulationInspectable> {
+        self.inner.as_simulation_inspectable()
+    }
+
     fn is_simulated(&self) -> bool {
         self.inner.is_simulated()
     }

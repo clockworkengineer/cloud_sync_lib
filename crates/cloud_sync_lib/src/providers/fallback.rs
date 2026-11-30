@@ -305,6 +305,20 @@ impl<B: StorageBackend> StorageBackend for SimulatedFallback<B> {
         }
     }
 
+    fn as_simulation_inspectable(&self) -> Option<&dyn cloud_sync_core::SimulationInspectable> {
+        Some(self)
+    }
+
+    fn is_simulated(&self) -> bool {
+        self.inner.is_none() || self.fallback_reason.read().unwrap().is_some()
+    }
+
+    fn simulation_reason(&self) -> Option<String> {
+        self.fallback_reason.read().unwrap().clone()
+    }
+}
+
+impl<B: StorageBackend> cloud_sync_core::SimulationInspectable for SimulatedFallback<B> {
     fn is_simulated(&self) -> bool {
         self.inner.is_none() || self.fallback_reason.read().unwrap().is_some()
     }

@@ -218,17 +218,17 @@ pub async fn handle_event(event: Event, state: Arc<Mutex<DaemonState>>, active_l
     if syncignore_changed {
         info!(".syncignore change detected. Rebuilding ignore rules...");
         let mut s = state.lock().await;
-        s.gitignore = build_gitignore(&s.watch_dir, &s.exclude);
+        s.workspace.gitignore = build_gitignore(&s.workspace.watch_dir, &s.workspace.exclude);
     }
 
     // Read current state
     let (paused, backends, watch_dir, gitignore) = {
         let s = state.lock().await;
         (
-            s.paused,
-            s.backends.clone(),
-            s.watch_dir.clone(),
-            s.gitignore.clone(),
+            s.lifecycle.paused,
+            s.backends.active().to_vec(),
+            s.workspace.watch_dir.clone(),
+            s.workspace.gitignore.clone(),
         )
     };
 
@@ -415,6 +415,7 @@ pub async fn handle_event(event: Event, state: Arc<Mutex<DaemonState>>, active_l
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{BackendManager, ProcessLifecycle, WorkspaceContext};
 
     /// Tests that `get_remote_path` maps watched local file paths correctly and bounds-checks unrelated files.
     #[test]
@@ -498,26 +499,24 @@ mod tests {
             },
         ];
         let (event_tx, _) = tokio::sync::broadcast::channel(10);
-        let state = Arc::new(Mutex::new(DaemonState {
-            paused: false,
-            backends,
-            watch_dir: PathBuf::from("/home/user/watch"),
-            config_file: "config.toml".to_string(),
-            syncing: false,
-            ui_addr: None,
-            gitignore: SyncIgnore::empty(),
-            exclude: None,
-            upload_limiter: None,
-            download_limiter: None,
-            max_concurrency: 4,
-            connection_errors: HashMap::new(),
-            conflict_policy: cloud_sync_lib::ConflictPolicy::RenameLocal,
-            dry_run: false,
-            event_tx,
-            conflict_manager: crate::engine::conflict::ConflictManager::new(),
-            log_file: "daemon.log".to_string(),
-            state_dir: PathBuf::from("sync_state"),
-        }));
+        let state = Arc::new(Mutex::new(DaemonState::new(
+            ProcessLifecycle::new(event_tx, false),
+            BackendManager::new(backends),
+            WorkspaceContext::new(
+                PathBuf::from("/home/user/watch"),
+                PathBuf::from("sync_state"),
+                "config.toml".to_string(),
+                "daemon.log".to_string(),
+                SyncIgnore::empty(),
+                None,
+            ),
+            crate::engine::conflict::ConflictManager::new(),
+            cloud_sync_lib::ConflictPolicy::RenameLocal,
+            None,
+            None,
+            4,
+            None,
+        )));
 
         let active_locks = Arc::new(Mutex::new(HashMap::new()));
         let event = Event::new(EventKind::Remove(notify::event::RemoveKind::Any))
@@ -634,26 +633,24 @@ mod tests {
         let watch_dir = temp_dir.path().to_path_buf();
 
         let (event_tx, _) = tokio::sync::broadcast::channel(10);
-        let state = Arc::new(Mutex::new(DaemonState {
-            paused: false,
-            backends,
-            watch_dir: watch_dir.clone(),
-            config_file: "config.toml".to_string(),
-            syncing: false,
-            ui_addr: None,
-            gitignore: SyncIgnore::empty(),
-            exclude: None,
-            upload_limiter: None,
-            download_limiter: None,
-            max_concurrency: 4,
-            connection_errors: HashMap::new(),
-            conflict_policy: cloud_sync_lib::ConflictPolicy::RenameLocal,
-            dry_run: false,
-            event_tx,
-            conflict_manager: crate::engine::conflict::ConflictManager::new(),
-            log_file: "daemon.log".to_string(),
-            state_dir: PathBuf::from("sync_state"),
-        }));
+        let state = Arc::new(Mutex::new(DaemonState::new(
+            ProcessLifecycle::new(event_tx, false),
+            BackendManager::new(backends),
+            WorkspaceContext::new(
+                watch_dir.clone(),
+                PathBuf::from("sync_state"),
+                "config.toml".to_string(),
+                "daemon.log".to_string(),
+                SyncIgnore::empty(),
+                None,
+            ),
+            crate::engine::conflict::ConflictManager::new(),
+            cloud_sync_lib::ConflictPolicy::RenameLocal,
+            None,
+            None,
+            4,
+            None,
+        )));
 
         let active_locks = Arc::new(Mutex::new(HashMap::new()));
 

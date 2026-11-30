@@ -348,6 +348,18 @@ impl cloud_sync_core::ResumableUploader for LocalSimulation {
     }
 }
 
+impl cloud_sync_core::SimulationInspectable for LocalSimulation {
+    fn is_simulated(&self) -> bool {
+        true
+    }
+    fn simulation_reason(&self) -> Option<String> {
+        Some(format!(
+            "Local filesystem simulation for {}",
+            self.provider_name
+        ))
+    }
+}
+
 #[async_trait]
 impl StorageBackend for LocalSimulation {
     fn name(&self) -> &str {
@@ -366,6 +378,10 @@ impl StorageBackend for LocalSimulation {
     }
 
     fn as_resumable_uploader(&self) -> Option<&dyn cloud_sync_core::ResumableUploader> {
+        Some(self)
+    }
+
+    fn as_simulation_inspectable(&self) -> Option<&dyn cloud_sync_core::SimulationInspectable> {
         Some(self)
     }
 

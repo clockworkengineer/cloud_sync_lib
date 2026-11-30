@@ -32,44 +32,151 @@ pub struct ActiveBackend {
     pub selective_sync: Option<Vec<String>>,
 }
 
-/// Internal state of the synchronization runtime.
-pub struct DaemonState {
-    /// True if the sync operations are temporarily paused.
+/// Manages running process state and coordination locks (SRP).
+#[derive(Clone)]
+pub struct ProcessLifecycle {
     pub paused: bool,
-    /// Loaded list of active cloud storage backends.
-    pub backends: Vec<ActiveBackend>,
-    /// Path of the watched directory.
-    pub watch_dir: PathBuf,
-    /// Path of the configuration TOML file.
-    pub config_file: String,
-    /// True if a manual or automatic synchronization is actively running.
     pub syncing: bool,
-    /// The address of the Web UI server, if provided.
-    pub ui_addr: Option<String>,
-    /// Gitignore pattern matcher for exclusions.
-    pub gitignore: cloud_sync_lib::SyncIgnore,
-    /// Copy of the current exclude configurations.
-    pub exclude: Option<Vec<String>>,
-    /// Optional rate limiter for uploads.
-    pub upload_limiter: Option<cloud_sync_lib::rate_limit::TokenBucket>,
-    /// Optional rate limiter for downloads.
-    pub download_limiter: Option<cloud_sync_lib::rate_limit::TokenBucket>,
-    /// Maximum concurrent workers for synchronization.
-    pub max_concurrency: usize,
-    /// Map of backend name to its last connection error message (if any).
-    pub connection_errors: HashMap<String, String>,
-    /// Selected conflict resolution strategy.
-    pub conflict_policy: cloud_sync_lib::ConflictPolicy,
-    /// If true, runs synchronization in dry-run mode.
     pub dry_run: bool,
-    /// Event transmitter for real-time SSE updates.
     pub event_tx: tokio::sync::broadcast::Sender<String>,
-    /// Manager for tracking and resolving pending conflicts interactively.
-    pub conflict_manager: crate::engine::conflict::ConflictManager,
-    /// Path of the active log file.
-    pub log_file: String,
-    /// Directory where synchronization state databases are stored.
+}
+
+impl ProcessLifecycle {
+    pub fn new(event_tx: tokio::sync::broadcast::Sender<String>, dry_run: bool) -> Self {
+        Self {
+            paused: false,
+            syncing: false,
+            dry_run,
+            event_tx,
+        }
+    }
+}
+
+/// Manages active storage backends and runtime connection health (SRP).
+#[derive(Clone, Default)]
+pub struct BackendManager {
+    pub backends: Vec<ActiveBackend>,
+    pub connection_errors: HashMap<String, String>,
+}
+
+impl BackendManager {
+    pub fn new(backends: Vec<ActiveBackend>) -> Self {
+        Self {
+            backends,
+            connection_errors: HashMap::new(),
+        }
+    }
+
+    pub fn active(&self) -> &[ActiveBackend] {
+        &self.backends
+    }
+
+    pub fn active_names(&self) -> Vec<String> {
+        self.backends
+            .iter()
+            .map(|ab| ab.backend.name().to_string())
+            .collect()
+    }
+
+    pub fn failed_names(&self) -> Vec<String> {
+        self.connection_errors
+            .keys()
+            .map(|k| {
+                if k.starts_with("Encrypted(") && k.ends_with(')') {
+                    k["Encrypted(".len()..k.len() - 1].to_string()
+                } else {
+                    k.clone()
+                }
+            })
+            .collect()
+    }
+
+    pub fn record_error(&mut self, backend_name: &str, err: String) {
+        self.connection_errors.insert(backend_name.to_string(), err);
+    }
+
+    pub fn clear_error(&mut self, backend_name: &str) {
+        self.connection_errors.remove(backend_name);
+    }
+}
+
+/// Manages local workspace paths, logs, and filesystem ignore rules (SRP).
+#[derive(Clone)]
+pub struct WorkspaceContext {
+    pub watch_dir: PathBuf,
     pub state_dir: PathBuf,
+    pub config_file: String,
+    pub log_file: String,
+    pub gitignore: cloud_sync_lib::SyncIgnore,
+    pub exclude: Option<Vec<String>>,
+}
+
+impl WorkspaceContext {
+    pub fn new(
+        watch_dir: PathBuf,
+        state_dir: PathBuf,
+        config_file: String,
+        log_file: String,
+        gitignore: cloud_sync_lib::SyncIgnore,
+        exclude: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            watch_dir,
+            state_dir,
+            config_file,
+            log_file,
+            gitignore,
+            exclude,
+        }
+    }
+
+    pub fn clean_watch_dir(&self) -> String {
+        let watch_dir_str = self.watch_dir.to_string_lossy().to_string();
+        if let Some(stripped) = watch_dir_str.strip_prefix(r"\\?\") {
+            stripped.to_string()
+        } else {
+            watch_dir_str
+        }
+    }
+}
+
+/// Internal state of the synchronization runtime composed of single-responsibility domain services (SRP).
+pub struct DaemonState {
+    pub lifecycle: ProcessLifecycle,
+    pub backends: BackendManager,
+    pub workspace: WorkspaceContext,
+    pub conflict_manager: crate::engine::conflict::ConflictManager,
+    pub conflict_policy: cloud_sync_lib::ConflictPolicy,
+    pub upload_limiter: Option<cloud_sync_lib::rate_limit::TokenBucket>,
+    pub download_limiter: Option<cloud_sync_lib::rate_limit::TokenBucket>,
+    pub max_concurrency: usize,
+    pub ui_addr: Option<String>,
+}
+
+impl DaemonState {
+    pub fn new(
+        lifecycle: ProcessLifecycle,
+        backends: BackendManager,
+        workspace: WorkspaceContext,
+        conflict_manager: crate::engine::conflict::ConflictManager,
+        conflict_policy: cloud_sync_lib::ConflictPolicy,
+        upload_limiter: Option<cloud_sync_lib::rate_limit::TokenBucket>,
+        download_limiter: Option<cloud_sync_lib::rate_limit::TokenBucket>,
+        max_concurrency: usize,
+        ui_addr: Option<String>,
+    ) -> Self {
+        Self {
+            lifecycle,
+            backends,
+            workspace,
+            conflict_manager,
+            conflict_policy,
+            upload_limiter,
+            download_limiter,
+            max_concurrency,
+            ui_addr,
+        }
+    }
 }
 
 #[allow(dead_code)]

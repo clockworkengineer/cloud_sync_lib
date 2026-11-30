@@ -13,16 +13,7 @@ pub enum ConflictResolutionAction {
 
 /// Strategy trait for resolving sync conflicts (Open/Closed Principle & Strategy Pattern).
 pub trait ConflictResolver: Send + Sync {
-    fn name(&self) -> &str {
-        match self.policy() {
-            ConflictPolicy::RenameLocal => "rename-local",
-            ConflictPolicy::RenameRemote => "rename-remote",
-            ConflictPolicy::KeepNewer => "keep-newer",
-            ConflictPolicy::KeepLocal => "keep-local",
-            ConflictPolicy::KeepRemote => "keep-remote",
-            ConflictPolicy::Manual => "manual",
-        }
-    }
+    fn name(&self) -> &str;
     fn policy(&self) -> ConflictPolicy;
     fn resolve(
         &self,
@@ -37,6 +28,9 @@ pub trait ConflictResolver: Send + Sync {
 pub struct RenameLocalStrategy;
 
 impl ConflictResolver for RenameLocalStrategy {
+    fn name(&self) -> &str {
+        "rename-local"
+    }
     fn policy(&self) -> ConflictPolicy {
         ConflictPolicy::RenameLocal
     }
@@ -56,6 +50,9 @@ impl ConflictResolver for RenameLocalStrategy {
 pub struct RenameRemoteStrategy;
 
 impl ConflictResolver for RenameRemoteStrategy {
+    fn name(&self) -> &str {
+        "rename-remote"
+    }
     fn policy(&self) -> ConflictPolicy {
         ConflictPolicy::RenameRemote
     }
@@ -75,6 +72,9 @@ impl ConflictResolver for RenameRemoteStrategy {
 pub struct KeepNewerStrategy;
 
 impl ConflictResolver for KeepNewerStrategy {
+    fn name(&self) -> &str {
+        "keep-newer"
+    }
     fn policy(&self) -> ConflictPolicy {
         ConflictPolicy::KeepNewer
     }
@@ -97,6 +97,9 @@ impl ConflictResolver for KeepNewerStrategy {
 pub struct KeepLocalStrategy;
 
 impl ConflictResolver for KeepLocalStrategy {
+    fn name(&self) -> &str {
+        "keep-local"
+    }
     fn policy(&self) -> ConflictPolicy {
         ConflictPolicy::KeepLocal
     }
@@ -115,6 +118,9 @@ impl ConflictResolver for KeepLocalStrategy {
 pub struct KeepRemoteStrategy;
 
 impl ConflictResolver for KeepRemoteStrategy {
+    fn name(&self) -> &str {
+        "keep-remote"
+    }
     fn policy(&self) -> ConflictPolicy {
         ConflictPolicy::KeepRemote
     }
@@ -133,6 +139,9 @@ impl ConflictResolver for KeepRemoteStrategy {
 pub struct ManualStrategy;
 
 impl ConflictResolver for ManualStrategy {
+    fn name(&self) -> &str {
+        "manual"
+    }
     fn policy(&self) -> ConflictPolicy {
         ConflictPolicy::Manual
     }

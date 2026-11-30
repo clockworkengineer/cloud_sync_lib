@@ -172,7 +172,7 @@ impl PlanExecutor {
 
     async fn execute_single_action(
         backend: Arc<dyn StorageBackend>,
-        capabilities: StorageCapabilities,
+        _capabilities: StorageCapabilities,
         action: &SyncAction,
         watch_dir: Option<&std::path::Path>,
         trash_mgr: Option<&TrashManager>,
@@ -228,29 +228,31 @@ impl PlanExecutor {
                     size
                 );
 
-                // Use resumable upload session if backend supports it and file is >= 8MB
-                let res = if capabilities.contains(StorageCapabilities::RESUMABLE_UPLOAD)
-                    && *size >= 8 * 1024 * 1024
-                {
-                    match backend
-                        .start_resumable_upload(local_path, remote_path, 2 * 1024 * 1024)
-                        .await
-                    {
-                        Ok(mut session) => {
-                            let mut session_err = None;
-                            while !session.is_complete() {
-                                if let Err(e) = session.upload_next_chunk().await {
-                                    session_err = Some(e);
-                                    break;
+                // Use resumable upload session via LSP capability accessor if backend supports it and file is >= 8MB
+                let res = if let Some(uploader) = backend.as_resumable_uploader() {
+                    if *size >= 8 * 1024 * 1024 {
+                        match uploader
+                            .start_resumable_upload(local_path, remote_path, 2 * 1024 * 1024)
+                            .await
+                        {
+                            Ok(mut session) => {
+                                let mut session_err = None;
+                                while !session.is_complete() {
+                                    if let Err(e) = session.upload_next_chunk().await {
+                                        session_err = Some(e);
+                                        break;
+                                    }
+                                }
+                                if let Some(e) = session_err {
+                                    Err(e)
+                                } else {
+                                    session.finish().await.map(|_| ())
                                 }
                             }
-                            if let Some(e) = session_err {
-                                Err(e)
-                            } else {
-                                session.finish().await.map(|_| ())
-                            }
+                            Err(_) => backend.upload(local_path, remote_path).await,
                         }
-                        Err(_) => backend.upload(local_path, remote_path).await,
+                    } else {
+                        backend.upload(local_path, remote_path).await
                     }
                 } else {
                     backend.upload(local_path, remote_path).await
@@ -332,7 +334,12 @@ impl PlanExecutor {
                     from,
                     to
                 );
-                match backend.rename(from, to).await {
+                let move_res = if let Some(server_ops) = backend.as_server_side_ops() {
+                    server_ops.rename(from, to).await
+                } else {
+                    backend.rename(from, to).await
+                };
+                match move_res {
                     Ok(()) => executed_actions += 1,
                     Err(e) => {
                         error!(
