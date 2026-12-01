@@ -84,7 +84,7 @@ pub struct ProviderCredentialsConfig {
 
 impl ProviderCredentialsConfig {
     /// Returns all configured credentials paired with their simulation root directory (OCP).
-    #[allow(unused_mut)]
+    #[allow(unused_mut, unused_variables)]
     pub fn all_credentials(
         &self,
         roots: &ProviderRootsConfig,

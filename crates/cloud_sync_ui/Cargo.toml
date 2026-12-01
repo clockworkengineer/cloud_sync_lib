@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 homepage.workspace = true
+links = "cloud_sync_ui_frontend"
 
 [lints]
 workspace = true
