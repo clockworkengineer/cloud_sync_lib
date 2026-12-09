@@ -649,7 +649,10 @@ impl BackendCredentials {
     #[allow(unreachable_patterns)]
     pub fn matches_name(&self, name: &str) -> bool {
         let n = name.trim().to_lowercase().replace(['-', '_', ' '], "");
-        let d = self.display_name().to_lowercase().replace(['-', '_', ' '], "");
+        let d = self
+            .display_name()
+            .to_lowercase()
+            .replace(['-', '_', ' '], "");
         if n == d {
             return true;
         }

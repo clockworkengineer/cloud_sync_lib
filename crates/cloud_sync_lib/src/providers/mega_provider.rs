@@ -408,21 +408,17 @@ impl StorageBackend for MegaProvider {
                     .await
                     .map_err(map_mega_login_error)?;
 
-                let folder_node = match Self::resolve_node(
-                    &client,
-                    &remote_path,
-                    dest_folder.as_deref(),
-                    false,
-                )
-                .await
-                {
-                    Ok(node) => node,
-                    Err(StorageError::NotFound(_)) if remote_path.is_empty() => {
-                        // If the root destination folder does not exist yet on MEGA, treat as empty directory
-                        return Ok(Vec::new());
-                    }
-                    Err(e) => return Err(e),
-                };
+                let folder_node =
+                    match Self::resolve_node(&client, &remote_path, dest_folder.as_deref(), false)
+                        .await
+                    {
+                        Ok(node) => node,
+                        Err(StorageError::NotFound(_)) if remote_path.is_empty() => {
+                            // If the root destination folder does not exist yet on MEGA, treat as empty directory
+                            return Ok(Vec::new());
+                        }
+                        Err(e) => return Err(e),
+                    };
 
                 let nodes = client.fetch_own_nodes().await.map_err(map_mega_error)?;
 

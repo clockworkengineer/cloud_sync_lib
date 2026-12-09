@@ -49,7 +49,7 @@ pub trait FileSystem: Send + Sync {
         let mut reader = tokio::fs::read_dir(path).await?;
         while let Some(entry) = reader.next_entry().await? {
             let name = entry.file_name().to_string_lossy().to_string();
-            let is_dir = entry.file_type().await.map_or(false, |ft| ft.is_dir());
+            let is_dir = entry.file_type().await.is_ok_and(|ft| ft.is_dir());
             entries.push(DirEntryInfo {
                 name,
                 path: entry.path(),

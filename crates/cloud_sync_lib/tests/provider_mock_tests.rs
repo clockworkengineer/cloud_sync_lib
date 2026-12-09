@@ -71,13 +71,19 @@ async fn test_http_provider_crud_with_wiremock() {
     // Verify Download
     let temp = tempdir().unwrap();
     let dl_file = temp.path().join("downloaded.txt");
-    provider.download("file1.txt", &dl_file).await.expect("download ok");
+    provider
+        .download("file1.txt", &dl_file)
+        .await
+        .expect("download ok");
     assert_eq!(std::fs::read(&dl_file).unwrap(), b"hello remote");
 
     // Verify Upload
     let ul_file = temp.path().join("local.txt");
     std::fs::write(&ul_file, b"upload content").unwrap();
-    provider.upload(&ul_file, "file1.txt").await.expect("upload ok");
+    provider
+        .upload(&ul_file, "file1.txt")
+        .await
+        .expect("upload ok");
 
     // Verify Delete
     provider.delete("file1.txt").await.expect("delete ok");
@@ -138,7 +144,10 @@ async fn test_ipfs_provider_mock() {
 
     let temp = tempdir().unwrap();
     let dl_file = temp.path().join("ipfs.txt");
-    provider.download("QmTest", &dl_file).await.expect("download ok");
+    provider
+        .download("QmTest", &dl_file)
+        .await
+        .expect("download ok");
     assert_eq!(std::fs::read(&dl_file).unwrap(), b"ipfs data");
 }
 

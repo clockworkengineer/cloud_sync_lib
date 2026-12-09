@@ -95,7 +95,9 @@ pub struct ToggleFavoriteRequest {
     pub item_id: String,
 }
 
-pub async fn api_photos_toggle_favorite(Json(payload): Json<ToggleFavoriteRequest>) -> impl IntoResponse {
+pub async fn api_photos_toggle_favorite(
+    Json(payload): Json<ToggleFavoriteRequest>,
+) -> impl IntoResponse {
     match PhotosService::toggle_favorite(payload.item_id).await {
         Ok(status) => Json(json!({ "favorite": status })).into_response(),
         Err(e) => (
@@ -117,7 +119,8 @@ pub struct PhotosSearchQuery {
 }
 
 pub async fn api_photos_search(Query(q): Query<PhotosSearchQuery>) -> impl IntoResponse {
-    match PhotosService::search(q.query, q.camera, q.favorite_only, q.start_date, q.end_date).await {
+    match PhotosService::search(q.query, q.camera, q.favorite_only, q.start_date, q.end_date).await
+    {
         Ok(results) => Json(json!(results)).into_response(),
         Err(_) => Json(json!([])).into_response(),
     }
@@ -133,7 +136,8 @@ pub async fn api_photos_get_stats() -> impl IntoResponse {
             "total_size_bytes": 0,
             "albums_count": 0,
             "last_synced": null
-        })).into_response(),
+        }))
+        .into_response(),
     }
 }
 
@@ -152,20 +156,26 @@ mod tests {
 
         std::env::set_var("CLOUDSYNC_PHOTOS_DIR", &temp_dir);
 
-        let mut cfg = PhotosConfig::default();
-        cfg.source_folder = src_dir.to_str().unwrap().to_string();
-        cfg.destination_folder = "photos".to_string();
-        cfg.destination_provider = "local".to_string();
-        cfg.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
-        cfg.strategy = OrganizeStrategy::Flat;
-        cfg.save_to_file(&temp_dir.join("photos_config.toml")).unwrap();
+        let mut cfg = PhotosConfig {
+            source_folder: src_dir.to_str().unwrap().to_string(),
+            destination_folder: "photos".to_string(),
+            destination_provider: "local".to_string(),
+            strategy: OrganizeStrategy::Flat,
+            ..Default::default()
+        };
+        cfg.provider_settings
+            .insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
+        cfg.save_to_file(&temp_dir.join("photos_config.toml"))
+            .unwrap();
 
         // 1. Get config
         let resp = api_photos_get_config().await.into_response();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 2. Save config
-        let resp = api_photos_save_config(Json(cfg.clone())).await.into_response();
+        let resp = api_photos_save_config(Json(cfg.clone()))
+            .await
+            .into_response();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 3. Sync
@@ -184,20 +194,26 @@ mod tests {
         let resp = api_photos_create_album(Json(CreateAlbumRequest {
             name: "Trip".into(),
             description: Some("Vacation".into()),
-        })).await.into_response();
+        }))
+        .await
+        .into_response();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 7. Add to album
         let resp = api_photos_add_to_album(Json(AddToAlbumRequest {
             album_id: "album_id".into(),
             item_ids: vec!["item1".into()],
-        })).await.into_response();
+        }))
+        .await
+        .into_response();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 8. Toggle favorite
         let resp = api_photos_toggle_favorite(Json(ToggleFavoriteRequest {
             item_id: "item1".into(),
-        })).await.into_response();
+        }))
+        .await
+        .into_response();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 9. Search
@@ -207,7 +223,9 @@ mod tests {
             favorite_only: false,
             start_date: None,
             end_date: None,
-        })).await.into_response();
+        }))
+        .await
+        .into_response();
         assert_eq!(resp.status(), StatusCode::OK);
 
         // 10. Stats

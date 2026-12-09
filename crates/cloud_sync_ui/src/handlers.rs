@@ -98,7 +98,8 @@ pub async fn api_logs(State(client): State<Arc<dyn DaemonClientPort>>) -> impl I
                 axum::http::header::CONTENT_TYPE,
                 "text/plain; charset=utf-8",
             )],
-            "(No logs recorded yet. The cloud sync daemon has not generated any log output.)".to_string(),
+            "(No logs recorded yet. The cloud sync daemon has not generated any log output.)"
+                .to_string(),
         )
             .into_response(),
         Err(e) => (
@@ -598,7 +599,9 @@ pub async fn api_browse(
             .into_response();
     }
 
-    let parent_path = p.parent().map(|parent| parent.to_string_lossy().to_string());
+    let parent_path = p
+        .parent()
+        .map(|parent| parent.to_string_lossy().to_string());
     let mut entries = Vec::new();
 
     #[cfg(windows)]
@@ -628,7 +631,7 @@ pub async fn api_browse(
         }
     }
 
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    entries.sort_by_key(|a| a.name.to_lowercase());
 
     Json(DirectoryListing {
         current_path: target_path,
@@ -675,7 +678,10 @@ pub async fn api_transfer(
     Json(payload): axum::Json<TransferRequest>,
 ) -> impl IntoResponse {
     let sub = payload.remote_path.as_deref().unwrap_or("");
-    let cmd = format!("transfer {} {} {}", payload.source, payload.destination, sub);
+    let cmd = format!(
+        "transfer {} {} {}",
+        payload.source, payload.destination, sub
+    );
     match client.send_command(&cmd).await {
         Ok(raw) => {
             let trimmed = raw.trim();
@@ -949,7 +955,9 @@ mod tests {
             } else if cmd == "reload" {
                 Ok("Reloaded".to_string())
             } else {
-                Err(crate::client::DaemonClientError::CommandFailed("err".into()))
+                Err(crate::client::DaemonClientError::CommandFailed(
+                    "err".into(),
+                ))
             }
         }));
 
@@ -1007,7 +1015,10 @@ mod tests {
 
         // 4. Config get
         let cfg_resp = api_get_config().await.into_response();
-        assert!(cfg_resp.status() == axum::http::StatusCode::OK || cfg_resp.status() == axum::http::StatusCode::NOT_FOUND);
+        assert!(
+            cfg_resp.status() == axum::http::StatusCode::OK
+                || cfg_resp.status() == axum::http::StatusCode::NOT_FOUND
+        );
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

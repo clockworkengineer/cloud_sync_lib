@@ -22,15 +22,15 @@ use tower_http::cors::CorsLayer;
 
 use handlers::{
     api_analytics, api_browse, api_clear, api_conflicts, api_dedupe, api_events, api_get_config,
-    api_logs, api_mkdir, api_pause, api_reload, api_resolve_conflict, api_resume,
-    api_save_config, api_snapshots_create, api_snapshots_list, api_start, api_status, api_stop,
-    api_sync, api_sync_plan, api_transfer, api_trash_list, api_trash_restore, api_tree,
-    api_verify, serve_index,
+    api_logs, api_mkdir, api_pause, api_reload, api_resolve_conflict, api_resume, api_save_config,
+    api_snapshots_create, api_snapshots_list, api_start, api_status, api_stop, api_sync,
+    api_sync_plan, api_transfer, api_trash_list, api_trash_restore, api_tree, api_verify,
+    serve_index,
 };
 use photos_handlers::{
-    api_photos_add_to_album, api_photos_create_album, api_photos_get_albums,
-    api_photos_get_config, api_photos_get_stats, api_photos_get_timeline, api_photos_save_config,
-    api_photos_search, api_photos_sync, api_photos_toggle_favorite,
+    api_photos_add_to_album, api_photos_create_album, api_photos_get_albums, api_photos_get_config,
+    api_photos_get_stats, api_photos_get_timeline, api_photos_save_config, api_photos_search,
+    api_photos_sync, api_photos_toggle_favorite,
 };
 
 pub const UI_BIND_ADDR: &str = "127.0.0.1:8082";

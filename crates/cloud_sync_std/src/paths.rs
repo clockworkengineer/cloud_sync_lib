@@ -38,17 +38,24 @@ pub fn resolve_config_file_path() -> String {
         return DEFAULT_CONFIG_FILE.to_string();
     }
     if let Ok(appdata) = std::env::var("APPDATA") {
-        let p1 = PathBuf::from(&appdata).join("com.cloudsync.app").join("config.toml");
+        let p1 = PathBuf::from(&appdata)
+            .join("com.cloudsync.app")
+            .join("config.toml");
         if p1.exists() {
             return p1.to_string_lossy().to_string();
         }
-        let p2 = PathBuf::from(&appdata).join("CloudSync").join("config.toml");
+        let p2 = PathBuf::from(&appdata)
+            .join("CloudSync")
+            .join("config.toml");
         if p2.exists() {
             return p2.to_string_lossy().to_string();
         }
     }
     if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        let p = PathBuf::from(home).join(".config").join("cloud_sync").join("config.toml");
+        let p = PathBuf::from(home)
+            .join(".config")
+            .join("cloud_sync")
+            .join("config.toml");
         if p.exists() {
             return p.to_string_lossy().to_string();
         }
@@ -102,9 +109,18 @@ pub fn get_offline_log_path() -> String {
         }
     }
     if let Ok(appdata) = std::env::var("APPDATA") {
-        candidates.push(PathBuf::from(&appdata).join("com.cloudsync.app").join("daemon.log"));
+        candidates.push(
+            PathBuf::from(&appdata)
+                .join("com.cloudsync.app")
+                .join("daemon.log"),
+        );
         candidates.push(PathBuf::from(&appdata).join("CloudSync").join("daemon.log"));
-        candidates.push(PathBuf::from(&appdata).join("CloudSync").join("logs").join("daemon.log"));
+        candidates.push(
+            PathBuf::from(&appdata)
+                .join("CloudSync")
+                .join("logs")
+                .join("daemon.log"),
+        );
     }
     candidates.push(PathBuf::from("daemon.log"));
     if let Ok(temp) = std::env::var("TEMP") {
@@ -198,7 +214,8 @@ mod tests {
 
         // Test with custom config file containing log_file
         let temp = std::env::temp_dir().join(format!("test_cfg_{}.toml", std::process::id()));
-        let custom_log = std::env::temp_dir().join(format!("test_custom_{}.log", std::process::id()));
+        let custom_log =
+            std::env::temp_dir().join(format!("test_custom_{}.log", std::process::id()));
         let _ = std::fs::write(&custom_log, "log");
         let content = format!("log_file = \"{}\"\n", custom_log.display());
         let _ = std::fs::write(&temp, content);

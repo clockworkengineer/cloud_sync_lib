@@ -27,7 +27,10 @@ pub async fn status(
 pub async fn sync(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("sync").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("sync")
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "status": raw.trim() }))
 }
 
@@ -35,7 +38,10 @@ pub async fn sync(
 pub async fn pause(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("pause").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("pause")
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "status": raw.trim() }))
 }
 
@@ -43,7 +49,10 @@ pub async fn pause(
 pub async fn resume(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("resume").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("resume")
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "status": raw.trim() }))
 }
 
@@ -121,7 +130,10 @@ pub async fn start() -> Result<serde_json::Value, String> {
 pub async fn reload(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("reload").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("reload")
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "status": raw.trim() }))
 }
 
@@ -129,7 +141,10 @@ pub async fn reload(
 pub async fn conflicts(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("conflicts").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("conflicts")
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -337,10 +352,11 @@ pub async fn create_directory(path: String) -> Result<serde_json::Value, String>
 }
 
 #[tauri::command]
-pub async fn logs(
-    client: tauri::State<'_, DaemonClientHandle>,
-) -> Result<String, String> {
-    let resp = client.send_command("get_log").await.map_err(|e| e.to_string())?;
+pub async fn logs(client: tauri::State<'_, DaemonClientHandle>) -> Result<String, String> {
+    let resp = client
+        .send_command("get_log")
+        .await
+        .map_err(|e| e.to_string())?;
     if resp.starts_with("Status: OK") {
         if let Some(pos) = resp.find("\n\n") {
             return Ok(resp[pos + 2..].to_string());
@@ -356,7 +372,10 @@ pub async fn verify_sync(
     checksum: bool,
 ) -> Result<serde_json::Value, String> {
     let flag = if checksum { " --checksum" } else { "" };
-    let raw = client.send_command(&format!("verify{}", flag)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("verify{}", flag))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -366,7 +385,10 @@ pub async fn scan_duplicates(
     remote_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let subpath = remote_path.unwrap_or_default();
-    let raw = client.send_command(&format!("dedupe {}", subpath)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("dedupe {}", subpath))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -376,7 +398,10 @@ pub async fn get_storage_analytics(
     remote_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let subpath = remote_path.unwrap_or_default();
-    let raw = client.send_command(&format!("stats {}", subpath)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("stats {}", subpath))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -388,7 +413,10 @@ pub async fn get_remote_tree(
 ) -> Result<serde_json::Value, String> {
     let subpath = remote_path.unwrap_or_default();
     let depth_str = max_depth.map(|d| format!(" {}", d)).unwrap_or_default();
-    let raw = client.send_command(&format!("tree {}{}", subpath, depth_str)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("tree {}{}", subpath, depth_str))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -396,7 +424,10 @@ pub async fn get_remote_tree(
 pub async fn preview_sync(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("plan").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("plan")
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -404,7 +435,10 @@ pub async fn preview_sync(
 pub async fn list_trash_versions(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("trash_list").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("trash_list")
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -413,7 +447,10 @@ pub async fn restore_trash_version(
     client: tauri::State<'_, DaemonClientHandle>,
     archive_id: String,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command(&format!("trash_restore {}", archive_id)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("trash_restore {}", archive_id))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -442,7 +479,10 @@ pub async fn create_cloud_snapshot(
     label: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let snap_label = label.unwrap_or_else(|| "manual".to_string());
-    let raw = client.send_command(&format!("snapshot_create {}", snap_label)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("snapshot_create {}", snap_label))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -450,7 +490,10 @@ pub async fn create_cloud_snapshot(
 pub async fn list_cloud_snapshots(
     client: tauri::State<'_, DaemonClientHandle>,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command("snapshot_list").await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command("snapshot_list")
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -459,7 +502,10 @@ pub async fn restore_cloud_snapshot(
     client: tauri::State<'_, DaemonClientHandle>,
     snapshot_id: String,
 ) -> Result<serde_json::Value, String> {
-    let raw = client.send_command(&format!("snapshot_restore {}", snapshot_id)).await.map_err(|e| e.to_string())?;
+    let raw = client
+        .send_command(&format!("snapshot_restore {}", snapshot_id))
+        .await
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
@@ -558,9 +604,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_tauri_command_handlers() {
-        let _client: Arc<dyn DaemonClientPort> = Arc::new(cloud_sync_ui::client::MockDaemonClient::new(|cmd| {
-            match cmd {
-                "status" => Ok("Watch Dir: /sync\nBackends: [local (ok)]\nSyncing: false\nPaused: false".to_string()),
+        let _client: Arc<dyn DaemonClientPort> = Arc::new(
+            cloud_sync_ui::client::MockDaemonClient::new(|cmd| match cmd {
+                "status" => Ok(
+                    "Watch Dir: /sync\nBackends: [local (ok)]\nSyncing: false\nPaused: false"
+                        .to_string(),
+                ),
                 "sync" => Ok("Sync initiated".to_string()),
                 "pause" => Ok("Paused".to_string()),
                 "resume" => Ok("Resumed".to_string()),
@@ -570,8 +619,8 @@ mod tests {
                 "sync_plan" => Ok(r#"{"actions":[]}"#.to_string()),
                 "snapshot_list" => Ok("[]".to_string()),
                 _ => Ok("OK".to_string()),
-            }
-        }));
+            }),
+        );
 
         // Test get_config
         let cfg = get_config().await;

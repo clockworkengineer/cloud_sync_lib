@@ -214,11 +214,13 @@ pub fn run() {
             app.manage(in_process_state.clone());
 
             let (shutdown_tx, _) = tokio::sync::mpsc::channel(1);
-            let in_proc_client = client::InProcessDaemonClient::new(in_process_state.clone(), shutdown_tx);
-            let daemon_client: commands::DaemonClientHandle = Arc::new(client::CompositeDaemonClient::new(
-                cloud_sync_ui::get_daemon_control_addr(),
-                Some(in_proc_client),
-            ));
+            let in_proc_client =
+                client::InProcessDaemonClient::new(in_process_state.clone(), shutdown_tx);
+            let daemon_client: commands::DaemonClientHandle =
+                Arc::new(client::CompositeDaemonClient::new(
+                    cloud_sync_ui::get_daemon_control_addr(),
+                    Some(in_proc_client),
+                ));
             app.manage(daemon_client);
 
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -226,7 +228,10 @@ pub fn run() {
                 use tauri_plugin_shell::ShellExt;
                 let mut spawned = false;
                 if let Ok(sidecar) = app.shell().sidecar("cloud_sync_daemon") {
-                    let log_path_str = app_data_dir.join("daemon.log").to_string_lossy().to_string();
+                    let log_path_str = app_data_dir
+                        .join("daemon.log")
+                        .to_string_lossy()
+                        .to_string();
                     let state_path_str = state_dir.to_string_lossy().to_string();
                     match sidecar
                         .args([

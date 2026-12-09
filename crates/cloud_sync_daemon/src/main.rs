@@ -139,7 +139,12 @@ pub async fn run_daemon_with_args(raw_args: Vec<String>) -> Result<(), Box<dyn s
 
     // Verify directory is writable; if not (e.g. Program Files / read-only directory), fall back to AppData or Temp
     let test_probe = directory.join(".log_probe");
-    let is_dir_writable = match std::fs::OpenOptions::new().write(true).create(true).open(&test_probe) {
+    let is_dir_writable = match std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&test_probe)
+    {
         Ok(_) => {
             let _ = std::fs::remove_file(&test_probe);
             true

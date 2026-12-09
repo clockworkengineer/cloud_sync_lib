@@ -510,7 +510,7 @@ pub trait StorageBackend: Send + Sync {
     /// Returns true if this backend is currently operating in local simulated mode or fallback (LSP).
     fn is_simulated(&self) -> bool {
         self.as_simulation_inspectable()
-            .map_or(false, |s| s.is_simulated())
+            .is_some_and(|s| s.is_simulated())
     }
 
     /// Returns the reason or description if operating in simulated mode (LSP).

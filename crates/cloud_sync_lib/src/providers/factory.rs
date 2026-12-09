@@ -166,18 +166,60 @@ macro_rules! define_backend_factory {
     };
 }
 
-define_backend_factory!(GoogleDriveFactory, "google_drive", "google_drive", super::OAuthCredentials, GoogleDrive);
-define_backend_factory!(DropboxFactory, "dropbox", "dropbox", super::OAuthCredentials, Dropbox);
-define_backend_factory!(OneDriveFactory, "onedrive", "onedrive", super::OAuthCredentials, OneDrive);
-define_backend_factory!(WebDAVFactory, "webdav", "webdav", super::WebDAVCredentials, WebDAV);
+define_backend_factory!(
+    GoogleDriveFactory,
+    "google_drive",
+    "google_drive",
+    super::OAuthCredentials,
+    GoogleDrive
+);
+define_backend_factory!(
+    DropboxFactory,
+    "dropbox",
+    "dropbox",
+    super::OAuthCredentials,
+    Dropbox
+);
+define_backend_factory!(
+    OneDriveFactory,
+    "onedrive",
+    "onedrive",
+    super::OAuthCredentials,
+    OneDrive
+);
+define_backend_factory!(
+    WebDAVFactory,
+    "webdav",
+    "webdav",
+    super::WebDAVCredentials,
+    WebDAV
+);
 define_backend_factory!(S3Factory, "s3", "s3", super::S3Credentials, S3);
 define_backend_factory!(BoxFactory, "box", "box", super::OAuthCredentials, Box);
-define_backend_factory!(NextcloudFactory, "nextcloud", "nextcloud", super::NextcloudCredentials, Nextcloud);
+define_backend_factory!(
+    NextcloudFactory,
+    "nextcloud",
+    "nextcloud",
+    super::NextcloudCredentials,
+    Nextcloud
+);
 define_backend_factory!(MegaFactory, "mega", "mega", super::MegaCredentials, Mega);
 define_backend_factory!(SFTPFactory, "sftp", "sftp", super::SFTPCredentials, SFTP);
-define_backend_factory!(AzureBlobFactory, "azure_blob", "azure_blob", super::AzureBlobCredentials, AzureBlob);
+define_backend_factory!(
+    AzureBlobFactory,
+    "azure_blob",
+    "azure_blob",
+    super::AzureBlobCredentials,
+    AzureBlob
+);
 define_backend_factory!(B2Factory, "b2", "b2", super::B2Credentials, B2);
-define_backend_factory!(PCloudFactory, "pcloud", "pcloud", super::PCloudCredentials, PCloud);
+define_backend_factory!(
+    PCloudFactory,
+    "pcloud",
+    "pcloud",
+    super::PCloudCredentials,
+    PCloud
+);
 define_backend_factory!(GCSFactory, "gcs", "gcs", super::GCSCredentials, GCS);
 define_backend_factory!(IPFSFactory, "ipfs", "ipfs", super::IPFSCredentials, IPFS);
 define_backend_factory!(FtpFactory, "ftp", "ftp", super::FtpCredentials, FTP);

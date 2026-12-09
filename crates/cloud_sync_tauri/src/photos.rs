@@ -82,7 +82,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_photos_tauri_commands() {
-        let temp_dir = std::env::temp_dir().join(format!("test_tauri_photos_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("test_tauri_photos_{}", std::process::id()));
         let src_dir = temp_dir.join("src");
         let dest_dir = temp_dir.join("dest");
         std::fs::create_dir_all(&src_dir).unwrap();
@@ -90,13 +91,17 @@ mod tests {
 
         std::env::set_var("CLOUDSYNC_PHOTOS_DIR", &temp_dir);
 
-        let mut cfg = PhotosConfig::default();
-        cfg.source_folder = src_dir.to_str().unwrap().to_string();
-        cfg.destination_folder = "photos".to_string();
-        cfg.destination_provider = "local".to_string();
-        cfg.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
-        cfg.strategy = OrganizeStrategy::Flat;
-        cfg.save_to_file(&temp_dir.join("photos_config.toml")).unwrap();
+        let mut cfg = PhotosConfig {
+            source_folder: src_dir.to_str().unwrap().to_string(),
+            destination_folder: "photos".to_string(),
+            destination_provider: "local".to_string(),
+            strategy: OrganizeStrategy::Flat,
+            ..Default::default()
+        };
+        cfg.provider_settings
+            .insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
+        cfg.save_to_file(&temp_dir.join("photos_config.toml"))
+            .unwrap();
 
         assert!(photos_get_config().await.is_ok());
         assert!(photos_save_config(cfg.clone()).await.is_ok());

@@ -256,12 +256,15 @@ mod tests {
         let cfg_path = temp.path().join("test_photos_cfg.toml");
         let cat_path = temp.path().join("test_catalog.json");
 
-        let mut cfg = PhotosConfig::default();
-        cfg.source_folder = src_dir.to_str().unwrap().to_string();
-        cfg.destination_folder = "photos".to_string();
-        cfg.destination_provider = "local".to_string();
-        cfg.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
-        cfg.strategy = OrganizeStrategy::Flat;
+        let mut cfg = PhotosConfig {
+            source_folder: src_dir.to_str().unwrap().to_string(),
+            destination_folder: "photos".to_string(),
+            destination_provider: "local".to_string(),
+            strategy: OrganizeStrategy::Flat,
+            ..Default::default()
+        };
+        cfg.provider_settings
+            .insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
         cfg.save_to_file(&cfg_path).unwrap();
 
         let cfg_str = cfg_path.to_str().unwrap().to_string();
@@ -271,7 +274,10 @@ mod tests {
         let sync_cli = Cli {
             config: cfg_str.clone(),
             catalog: cat_str.clone(),
-            command: Commands::Sync(SyncArgs { source: None, destination: None }),
+            command: Commands::Sync(SyncArgs {
+                source: None,
+                destination: None,
+            }),
         };
         assert!(run_cli(sync_cli).await.is_ok());
 

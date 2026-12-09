@@ -178,13 +178,9 @@ fn main() {
                         let resized =
                             img.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
                         let rgba = resized.to_rgba8();
-                        if let Ok(entry) =
-                            ico::IconDirEntry::encode(&ico::IconImage::from_rgba_data(
-                                size,
-                                size,
-                                rgba.into_raw(),
-                            ))
-                        {
+                        if let Ok(entry) = ico::IconDirEntry::encode(
+                            &ico::IconImage::from_rgba_data(size, size, rgba.into_raw()),
+                        ) {
                             icon_dir.add_entry(entry);
                         }
                     }

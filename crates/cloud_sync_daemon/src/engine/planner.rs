@@ -486,9 +486,15 @@ mod tests {
     fn test_sync_planner_one_way_modes() {
         let watch_dir = Path::new("/sync");
         let mut local_tree = HashMap::new();
-        local_tree.insert("local_only.txt".into(), make_scanned(50, 1000, Some("h_local")));
+        local_tree.insert(
+            "local_only.txt".into(),
+            make_scanned(50, 1000, Some("h_local")),
+        );
         let mut remote_tree = HashMap::new();
-        remote_tree.insert("remote_only.txt".into(), make_scanned(60, 1000, Some("h_remote")));
+        remote_tree.insert(
+            "remote_only.txt".into(),
+            make_scanned(60, 1000, Some("h_remote")),
+        );
         let base_state = SyncState::default();
 
         // OneWay should only upload from local to remote, not download additions from remote

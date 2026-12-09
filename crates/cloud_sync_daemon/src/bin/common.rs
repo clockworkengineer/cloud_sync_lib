@@ -155,7 +155,10 @@ mod tests {
 
         async fn upload(&self, local_path: &Path, remote_path: &str) -> Result<(), StorageError> {
             let data = std::fs::read(local_path).map_err(StorageError::Io)?;
-            self.files.lock().unwrap().insert(remote_path.to_string(), data);
+            self.files
+                .lock()
+                .unwrap()
+                .insert(remote_path.to_string(), data);
             Ok(())
         }
 

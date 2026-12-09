@@ -23,12 +23,9 @@ impl InProcessDaemonClient {
 #[async_trait]
 impl DaemonRawCommandPort for InProcessDaemonClient {
     async fn send_command(&self, cmd: &str) -> Result<String, DaemonClientError> {
-        let resp = cloud_sync_daemon::control::handle_control_command(
-            cmd,
-            &self.state,
-            &self.shutdown_tx,
-        )
-        .await;
+        let resp =
+            cloud_sync_daemon::control::handle_control_command(cmd, &self.state, &self.shutdown_tx)
+                .await;
         Ok(resp)
     }
 }
@@ -77,12 +74,18 @@ mod tests {
         let in_proc = InProcessDaemonClient::new(state, tx);
 
         // Test in-process command
-        let resp = in_proc.send_command("status").await.expect("in-process status");
+        let resp = in_proc
+            .send_command("status")
+            .await
+            .expect("in-process status");
         assert!(resp.contains("Syncing:"));
 
         // Test composite fallback to in-process when TCP fails
         let composite = CompositeDaemonClient::new("127.0.0.1:59999", Some(in_proc));
-        let comp_resp = composite.send_command("status").await.expect("composite status fallback");
+        let comp_resp = composite
+            .send_command("status")
+            .await
+            .expect("composite status fallback");
         assert!(comp_resp.contains("Syncing:"));
 
         // Test composite with no fallback when TCP fails

@@ -123,7 +123,11 @@ pub trait DaemonClientPort:
 }
 
 impl<T> DaemonClientPort for T where
-    T: DaemonRawCommandPort + DaemonLifecyclePort + DaemonTelemetryPort + DaemonConflictPort + ?Sized
+    T: DaemonRawCommandPort
+        + DaemonLifecyclePort
+        + DaemonTelemetryPort
+        + DaemonConflictPort
+        + ?Sized
 {
 }
 

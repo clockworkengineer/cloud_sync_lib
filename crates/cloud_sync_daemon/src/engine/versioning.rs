@@ -315,7 +315,9 @@ mod tests {
         assert_eq!(restored_text, "version 3");
 
         // Non-existent version restore error
-        let err_res = mgr.restore_version("non_existent_id", &restore_dir, None).await;
+        let err_res = mgr
+            .restore_version("non_existent_id", &restore_dir, None)
+            .await;
         assert!(err_res.is_err());
     }
 

@@ -96,7 +96,13 @@ pub struct ConflictCommandHandler;
 #[async_trait::async_trait]
 impl CommandHandler for ConflictCommandHandler {
     fn supported_commands(&self) -> &[&'static str] {
-        &["conflicts", "resolve_conflict", "get_plan", "plan", "preview"]
+        &[
+            "conflicts",
+            "resolve_conflict",
+            "get_plan",
+            "plan",
+            "preview",
+        ]
     }
     async fn handle(&self, _cmd: &str, parts: &[&str], ctx: &CommandContext<'_>) -> String {
         handle_conflict_and_plan_command(parts, ctx.state).await
@@ -151,10 +157,10 @@ pub async fn handle_control_command(
         return "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:8082/\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><head><meta http-equiv=\"refresh\" content=\"0; url=http://127.0.0.1:8082/\"></head><body><h2>Redirecting to Cloud Sync Web UI...</h2><p>Please visit <a href=\"http://127.0.0.1:8082/\">http://127.0.0.1:8082/</a></p></body></html>\r\n".to_string();
     }
     let ctx = CommandContext { state, shutdown_tx };
-    static REGISTRY: std::sync::LazyLock<CommandRegistry> =
-        std::sync::LazyLock::new(CommandRegistry::default_registry);
+    static REGISTRY: std::sync::OnceLock<CommandRegistry> = std::sync::OnceLock::new();
+    let registry = REGISTRY.get_or_init(CommandRegistry::default_registry);
 
-    if let Some(resp) = REGISTRY.dispatch(&parts, &ctx).await {
+    if let Some(resp) = registry.dispatch(&parts, &ctx).await {
         resp
     } else {
         "Error: Unknown command. Supported: status, pause, resume, reload, sync, clear, conflicts, resolve_conflict, verify, dedupe, size, tree, preview, trash, trash_restore, transfer, snapshot_create, snapshot_list, snapshot_restore, stop\n"
@@ -287,7 +293,10 @@ async fn handle_lifecycle_command(
         }
         "reload" => {
             let mut s = state.lock().await;
-            info!("Reloading configuration file: {}...", s.workspace.config_file);
+            info!(
+                "Reloading configuration file: {}...",
+                s.workspace.config_file
+            );
             match load_or_create_config(&s.workspace.config_file).await {
                 Ok(config) => {
                     let upload_limiter = config
@@ -305,7 +314,8 @@ async fn handle_lifecycle_command(
                     s.upload_limiter = upload_limiter;
                     s.download_limiter = download_limiter;
                     s.workspace.exclude = config.exclude.clone();
-                    s.workspace.gitignore = crate::watcher::build_gitignore(&s.workspace.watch_dir, &config.exclude);
+                    s.workspace.gitignore =
+                        crate::watcher::build_gitignore(&s.workspace.watch_dir, &config.exclude);
                     s.conflict_policy = config.conflict_policy.unwrap_or_default();
                     s.lifecycle.dry_run = config.dry_run.unwrap_or(false);
                     info!("Configuration reloaded successfully. Active backends, conflict policy, dry-run, and rate limits updated.");
@@ -375,10 +385,8 @@ async fn handle_lifecycle_command(
                                 .to_string(),
                             );
                             let mut lock = state_clone.lock().await;
-                            lock.backends.record_error(
-                                active_backend.backend.name(),
-                                err_msg,
-                            );
+                            lock.backends
+                                .record_error(active_backend.backend.name(), err_msg);
                         } else {
                             let mut lock = state_clone.lock().await;
                             lock.backends.clear_error(active_backend.backend.name());
@@ -1077,7 +1085,7 @@ mod tests {
             simulated: true,
         });
 
-                let mut backend_manager = BackendManager::new(vec![
+        let mut backend_manager = BackendManager::new(vec![
             ActiveBackend {
                 backend: backend1,
                 policy: SyncPolicy::new(cloud_sync_lib::SyncMode::TwoWay),

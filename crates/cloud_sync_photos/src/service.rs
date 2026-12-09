@@ -22,7 +22,11 @@ pub trait PhotosServicePort: Send + Sync {
     async fn get_stats(&self) -> Result<LibraryStats, String>;
     async fn get_timeline(&self) -> Result<Vec<TimelineGroup>, String>;
     async fn get_albums(&self) -> Result<Vec<Album>, String>;
-    async fn create_album(&self, name: String, description: Option<String>) -> Result<String, String>;
+    async fn create_album(
+        &self,
+        name: String,
+        description: Option<String>,
+    ) -> Result<String, String>;
     async fn add_to_album(&self, album_id: String, item_ids: Vec<String>) -> Result<bool, String>;
     async fn toggle_favorite(&self, item_id: String) -> Result<Option<bool>, String>;
     async fn search(
@@ -124,7 +128,11 @@ impl PhotosServicePort for DefaultPhotosService {
         Ok(cat_lock.albums.values().cloned().collect())
     }
 
-    async fn create_album(&self, name: String, description: Option<String>) -> Result<String, String> {
+    async fn create_album(
+        &self,
+        name: String,
+        description: Option<String>,
+    ) -> Result<String, String> {
         let config = self.get_config()?;
         let library = self.get_or_init(&config).await?;
         Ok(library.create_album(name, description).await)
@@ -377,21 +385,28 @@ mod tests {
         // Set env vars to isolate the test paths
         std::env::set_var("CLOUDSYNC_PHOTOS_DIR", temp_dir.path());
 
-        let mut config = PhotosConfig::default();
-        config.source_folder = photos_dir.to_str().unwrap().to_string();
-        config.destination_folder = "photos_dest".to_string();
-        config.destination_provider = "local".to_string();
-        config.provider_settings.insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
-        config.strategy = OrganizeStrategy::Flat;
+        let mut config = PhotosConfig {
+            source_folder: photos_dir.to_str().unwrap().to_string(),
+            destination_folder: "photos_dest".to_string(),
+            destination_provider: "local".to_string(),
+            strategy: OrganizeStrategy::Flat,
+            ..Default::default()
+        };
+        config
+            .provider_settings
+            .insert("root".to_string(), dest_dir.to_str().unwrap().to_string());
         config.save_to_file(&cfg_path).unwrap();
 
         let service = DefaultPhotosService::new();
-        
+
         // Test config retrieval and save
         let loaded = service.get_config().expect("get_config should succeed");
         assert_eq!(loaded.source_folder, photos_dir.to_str().unwrap());
-        
-        service.save_config(loaded).await.expect("save_config should succeed");
+
+        service
+            .save_config(loaded)
+            .await
+            .expect("save_config should succeed");
 
         // Test sync on empty folder
         let sync_res = service.sync().await.expect("sync should succeed");
@@ -402,55 +417,101 @@ mod tests {
         assert_eq!(stats.total_items, 0);
 
         // Test timeline
-        let timeline = service.get_timeline().await.expect("get_timeline should succeed");
+        let timeline = service
+            .get_timeline()
+            .await
+            .expect("get_timeline should succeed");
         assert!(timeline.is_empty());
 
         // Test albums operations
-        let initial_albums = service.get_albums().await.expect("get_albums should succeed");
+        let initial_albums = service
+            .get_albums()
+            .await
+            .expect("get_albums should succeed");
         let initial_count = initial_albums.len();
 
-        let album_id = service.create_album("Vacation 2026".into(), Some("Trip".into())).await.expect("create_album should succeed");
+        let album_id = service
+            .create_album("Vacation 2026".into(), Some("Trip".into()))
+            .await
+            .expect("create_album should succeed");
         assert!(!album_id.is_empty());
 
-        let albums_after = service.get_albums().await.expect("get_albums should succeed");
+        let albums_after = service
+            .get_albums()
+            .await
+            .expect("get_albums should succeed");
         assert_eq!(albums_after.len(), initial_count + 1);
         assert!(albums_after.iter().any(|a| a.name == "Vacation 2026"));
 
-        let added = service.add_to_album(album_id.clone(), vec!["non-existent-id".into()]).await.expect("add_to_album");
+        let added = service
+            .add_to_album(album_id.clone(), vec!["non-existent-id".into()])
+            .await
+            .expect("add_to_album");
         assert!(added); // Album exists so update succeeds even if item ID is pending insertion
 
         // Test toggle favorite
-        let fav = service.toggle_favorite("non-existent-id".into()).await.expect("toggle_favorite");
+        let fav = service
+            .toggle_favorite("non-existent-id".into())
+            .await
+            .expect("toggle_favorite");
         assert_eq!(fav, None);
 
         // Test search
-        let results = service.search(Some("test".into()), None, false, Some("2026-01-01".into()), Some("2026-12-31".into())).await.expect("search");
+        let results = service
+            .search(
+                Some("test".into()),
+                None,
+                false,
+                Some("2026-01-01".into()),
+                Some("2026-12-31".into()),
+            )
+            .await
+            .expect("search");
         assert!(results.is_empty());
 
         // Test static PhotosService delegation
         let static_cfg = PhotosService::get_config().expect("PhotosService::get_config");
         assert_eq!(static_cfg.source_folder, photos_dir.to_str().unwrap());
-        PhotosService::save_config(static_cfg).await.expect("PhotosService::save_config");
-        let static_stats = PhotosService::get_stats().await.expect("PhotosService::get_stats");
+        PhotosService::save_config(static_cfg)
+            .await
+            .expect("PhotosService::save_config");
+        let static_stats = PhotosService::get_stats()
+            .await
+            .expect("PhotosService::get_stats");
         assert_eq!(static_stats.total_items, 0);
-        let static_timeline = PhotosService::get_timeline().await.expect("PhotosService::get_timeline");
+        let static_timeline = PhotosService::get_timeline()
+            .await
+            .expect("PhotosService::get_timeline");
         assert!(static_timeline.is_empty());
-        let static_albums = PhotosService::get_albums().await.expect("PhotosService::get_albums");
+        let static_albums = PhotosService::get_albums()
+            .await
+            .expect("PhotosService::get_albums");
         let static_initial_count = static_albums.len();
-        let static_album_id = PhotosService::create_album("Summer".into(), None).await.expect("PhotosService::create_album");
+        let static_album_id = PhotosService::create_album("Summer".into(), None)
+            .await
+            .expect("PhotosService::create_album");
         assert!(!static_album_id.is_empty());
-        let static_albums_after = PhotosService::get_albums().await.expect("PhotosService::get_albums");
+        let static_albums_after = PhotosService::get_albums()
+            .await
+            .expect("PhotosService::get_albums");
         assert_eq!(static_albums_after.len(), static_initial_count + 1);
         let _ = PhotosService::add_to_album(static_album_id, vec![]).await;
         let _ = PhotosService::toggle_favorite("item1".into()).await;
-        let static_search = PhotosService::search(None, None, false, None, None).await.expect("PhotosService::search");
+        let static_search = PhotosService::search(None, None, false, None, None)
+            .await
+            .expect("PhotosService::search");
         assert!(static_search.is_empty());
         let static_sync = PhotosService::sync().await.expect("PhotosService::sync");
         assert_eq!(static_sync.files_scanned, 0);
 
         // Test missing source folder error
         let mut invalid_cfg = config.clone();
-        invalid_cfg.source_folder = temp_dir.path().join("does_not_exist").to_str().unwrap().to_string();
+        invalid_cfg.source_folder = temp_dir
+            .path()
+            .join("does_not_exist")
+            .to_str()
+            .unwrap()
+            .to_string();
         invalid_cfg.save_to_file(&cfg_path).unwrap();
         service.reset().await;
         reset_photo_library().await;
