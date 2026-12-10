@@ -323,9 +323,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|_app_handle, event| {
+    app.run(|_app_handle, _event| {
         #[cfg(target_os = "windows")]
-        if let tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } = event {
+        if let tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } = _event {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x08000000;
             let mut cmd = std::process::Command::new("taskkill");
